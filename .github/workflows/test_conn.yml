@@ -1,0 +1,15 @@
+name: Connection Test
+on: workflow_dispatch
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send Test Telegram
+        run: |
+          curl -s -X POST https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendMessage \
+          -d chat_id=${{ secrets.TELEGRAM_CHAT_ID }} -d text="Connection Test: OK"
+      - name: Send Test Sheet Row
+        run: |
+          curl -s -X POST ${{ secrets.SHEET_WEBHOOK_URL }} \
+          -H "Content-Type: application/json" \
+          -d '{"secret": "${{ secrets.WEBHOOK_SECRET }}", "message": "Test Row Data"}'
