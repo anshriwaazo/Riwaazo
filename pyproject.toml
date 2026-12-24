@@ -1,0 +1,17 @@
+[tool.poetry]
+name = "riwaazo-prospect-engine"
+version = "0.1.0"
+description = "Autonomous lead generation engine"
+authors = ["Riwaazo Team"]
+
+[tool.poetry.dependencies]
+python = "^3.10"
+duckduckgo-search = "^7.0.0" # This installs the 'ddgs' package
+feedparser = "^6.0.1"
+pydantic = "^2.0.0"
+httpx = "^0.24.0"
+requests = "^2.31.0"
+
+[build-system]
+requires = ["poetry-core>=1.0.0"]
+build-backend = "poetry.core.masonry.api"

@@ -1,0 +1,13 @@
+company_profile:
+  name: "Riwaazo Celebrations Private Limited"
+  cities: ["Mumbai", "Bengaluru", "Lucknow"]
+  packages:
+    pilot: "Half-day (30-40 guests)"
+    team: "Team/Boardroom day (20-80 guests)"
+    offsite: "Offsite day (50-150 guests)"
+    custom: "Launches, conferences, annual days"
+  services: "Single-contract GST execution, itemized quotes in 48h, milestone payments"
+
+search_limits:
+  results_per_query: 10
+  freshness: "month" # options: day, week, month
