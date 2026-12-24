@@ -10,6 +10,6 @@ jobs:
           -d chat_id=${{ secrets.TELEGRAM_CHAT_ID }} -d text="Connection Test: OK"
       - name: Send Test Sheet Row
         run: |
-          curl -s -X POST ${{ secrets.SHEET_WEBHOOK_URL }} \
+          curl -L -X POST ${{ secrets.SHEET_WEBHOOK_URL }} \
           -H "Content-Type: application/json" \
           -d '{"secret": "${{ secrets.WEBHOOK_SECRET }}", "message": "Test Row Data"}'
