@@ -22,6 +22,7 @@ jobs:
         with:
           python-version: '3.10'
       - name: Install dependencies
-       run: pip install duckduckgo-search feedparser pydantic httpx requests PyYAML
+        run: pip install duckduckgo-search feedparser pydantic httpx requests PyYAML
       - name: Run Pipeline
         run: python main.py
+
