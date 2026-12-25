@@ -6,45 +6,55 @@ log = logging.getLogger("leadradar")
 
 def send_lead_to_sheets(lead_dict: dict):
     webhook_url = os.environ.get("SHEET_WEBHOOK_URL", "").strip()
-    secret = os.environ.get("WEBHOOK_SECRET", "").strip()
+    # Support both secret names as requested
+    secret = os.environ.get("SHEET_SECRET", "").strip() or os.environ.get("WEBHOOK_SECRET", "").strip()
+    
     if not webhook_url or not secret:
-        log.error("Missing SHEET_WEBHOOK_URL or WEBHOOK_SECRET")
+        log.error("Missing SHEET_WEBHOOK_URL or SHEET_SECRET")
         return
 
-    payload = {"secret": secret, "lead": lead_dict}
+    payload = {
+        "secret": secret,
+        "action": "append",
+        "data": lead_dict,
+    }
+    
     try:
         resp = requests.post(webhook_url, json=payload, timeout=15)
         resp.raise_for_status()
-        log.info(f"Logged {lead_dict.get('company')} to Sheets")
+        log.info(f"Successfully sent to Sheets: {resp.text}")
     except Exception as e:
-        log.error(f"Failed to send lead to Sheets: {e}")
+        log.error(f"Failed to send to Sheets: {e}")
 
 def fetch_approved_leads() -> list[dict]:
     webhook_url = os.environ.get("SHEET_WEBHOOK_URL", "").strip()
-    secret = os.environ.get("WEBHOOK_SECRET", "").strip()
+    secret = os.environ.get("SHEET_SECRET", "").strip() or os.environ.get("WEBHOOK_SECRET", "").strip()
     if not webhook_url or not secret:
         return []
 
     try:
-        resp = requests.get(webhook_url, params={"secret": secret}, timeout=15)
+        # Assuming the Apps Script uses doGet with query params for retrieval
+        resp = requests.get(f"{webhook_url}?secret={secret}&action=get_approved", timeout=15)
         resp.raise_for_status()
-        data = resp.json()
-        return data.get("approved", [])
+        return resp.json() if resp.ok else []
     except Exception as e:
         log.warning(f"Could not fetch approved leads from Sheets: {e}")
         return []
 
-def mark_row_sent(row_num: int):
+def mark_row_sent(email: str):
     webhook_url = os.environ.get("SHEET_WEBHOOK_URL", "").strip()
-    secret = os.environ.get("WEBHOOK_SECRET", "").strip()
+    secret = os.environ.get("SHEET_SECRET", "").strip() or os.environ.get("WEBHOOK_SECRET", "").strip()
     if not webhook_url or not secret:
         return
 
     try:
-        requests.post(webhook_url, json={"secret": secret, "action": "mark_sent", "row": row_num}, timeout=15)
+        payload = {"secret": secret, "action": "mark_sent", "email": email}
+        resp = requests.post(webhook_url, json=payload, timeout=15)
+        log.info(f"Marked {email} as SENT: {resp.text}")
     except Exception as e:
-        log.warning(f"Failed to mark row {row_num} as SENT: {e}")
-        get_approved_leads = fetch_approved_leads
-get_approved_leads = fetch_approved_leads
-send_to_sheets = send_lead_to_sheets
+        log.warning(f"Failed to mark {email} as SENT: {e}")
 
+# Aliases
+send_to_sheets = send_lead_to_sheets
+get_approved_leads = fetch_approved_leads
+mark_as_sent = mark_row_sent
