@@ -61,12 +61,12 @@ def research_lead(item: Item, company_name: str = "") -> dict:
 
     result = {
         "company": target or "Lucknow Business",
-        "contact_name": "",
-        "contact_role": "",
-        "linkedin_url": "",
-        "website": "",
-        "email": "",
-        "phone": "",
+        "contact_name": "not found",
+        "contact_role": "not found",
+        "linkedin_url": "not found",
+        "website": "not found",
+        "email": "not found",
+        "phone": "not found",
     }
 
     if not target:

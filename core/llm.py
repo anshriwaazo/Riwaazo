@@ -19,14 +19,15 @@ class LLM:
         groq_key = os.environ.get("GROQ_API_KEY", "").strip()
         if groq_key:
             client = openai.OpenAI(api_key=groq_key, base_url=GROQ_BASE)
-            model = self._pick_model(client, preferred=["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen"])
+            model = self._pick_model(client, preferred=["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b"])
             if model:
                 self.providers.append(("groq", client, model))
+                self.groq_delay = 18.0
 
         gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
         if gemini_key:
             client = openai.OpenAI(api_key=gemini_key, base_url=GEMINI_BASE)
-            model = self._pick_model(client, preferred=["gemini-2.0-flash", "gemini-1.5-flash"])
+            model = self._pick_model(client, preferred=["gemini-flash-lite-latest"])
             if model:
                 self.providers.append(("gemini", client, model))
 
@@ -76,11 +77,11 @@ class LLM:
                 if raw_text.startswith("```"):
                     raw_text = raw_text.split("\n", 1)[-1].rsplit("```", 1).strip()
                 parsed_obj = schema.model_validate_json(raw_text)
-                time.sleep(5.0) # Increased delay to avoid 429
+                time.sleep(self.groq_delay if name == "groq" else 5.0)
                 return parsed_obj
             except Exception as e:
                 log.warning(f"{name} ({model}) failed: {e}. Trying next provider...")
-                time.sleep(5.0) # Increased delay
+                time.sleep(5.0)
 
         raise Exception("All LLM providers failed.")
 
