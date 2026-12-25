@@ -1,9 +1,4 @@
-"""Web search restricted to sites — this is how LinkedIn, Instagram, etc.
-are covered without logging in (no account, no ban risk).
-
-Providers:
-- ddgs   : free metasearch, no key.
-"""
+"""Web search for Lucknow corporate signals using reliable search backends."""
 
 from __future__ import annotations
 
@@ -17,65 +12,51 @@ from leadradar.models import Item
 
 log = logging.getLogger("leadradar")
 
-# ddgs freshness mapping
-FRESHNESS = {"day": "d", "week": "w", "month": "m"}
-
 def date_from_url(url: str) -> datetime | None:
-    """LinkedIn activity ids embed creation time; useful for filtering."""
     m = re.search(r"(?:activity[-:]|ugcPost[-:]|share[-:])(\d{18,20})", url)
     if m and "linkedin.com" in url:
         return datetime.fromtimestamp((int(m.group(1)) >> 22) / 1000, tz=timezone.utc)
     return None
 
-def _site_label(url: str, sites: list[str]) -> str:
-    for s in sites:
-        if s.split("/")[0] in url:
-            return s.split("/")[0]
-    return "web"
-
 def _ddgs_search(query: str, conf: dict) -> list[dict]:
-    """Uses ddgs to search LinkedIn and Instagram specifically."""
     log.info("Searching: %s", query)
-    # Using DDGS().text for general web search (includes LinkedIn/Instagram posts)
-    res = DDGS().text(
+    res = DDGS(timeout=15).text(
         query,
-        region=conf.get("region", "wt-wt"),
-        timelimit=FRESHNESS.get(conf.get("freshness", "month"), "m"),
+        region="in-en",
+        backend="yahoo,duckduckgo",
         max_results=conf.get("results_per_query", 10),
     )
     return [{"url": r["href"], "title": r.get("title", ""), "text": r.get("body", "")} for r in res or []]
 
 def collect(conf: dict, ctx) -> list[Item]:
-    sites: list[str] = conf.get("sites", ["linkedin.com", "instagram.com"])
     budget = conf.get("max_requests", 40)
     raw: list[dict] = []
 
-    # Queries from context (e.g., "corporate offsite", "new branch opening")
-    queries = ctx.queries[:budget]
-    
-    for site in sites:
-        for q in queries:
-            query = f"site:{site} {q}"
-            try:
-                raw += _ddgs_search(query, conf)
-            except Exception as e:
-                log.warning("ddgs failed for %r: %s", query, e)
-            time.sleep(2.0) # Rate limiting to stay safe
+    for q in ctx.queries[:budget]:
+        try:
+            raw += _ddgs_search(q, conf)
+        except Exception as e:
+            log.warning("ddgs failed for %r: %s", q, e)
+        time.sleep(1.5)
 
-    # Process items
     fallback_date = datetime.now(timezone.utc) - timedelta(hours=1)
     items = []
     for r in raw:
-        created = date_from_url(r["url"]) or fallback_date
+        url = r.get("url", "")
+        if not url or "/jobs/" in url.lower():
+            continue
+        created = date_from_url(url) or fallback_date
+        source_label = "linkedin" if "linkedin.com" in url else ("instagram" if "instagram.com" in url else "web")
         items.append(
             Item(
-                source=f"web:{_site_label(r['url'], sites)}",
-                native_id=r["url"].split("?")[0],
-                url=r["url"],
+                source=f"web:{source_label}",
+                native_id=url.split("?")[0],
+                url=url,
                 title=r.get("title", ""),
                 text=r.get("text", ""),
-                author="", # Author extraction needs secondary research
+                author="",
                 created_at=created,
             )
         )
     return items
+

@@ -10,6 +10,8 @@ log = logging.getLogger("leadradar")
 GROQ_BASE = "https://" + ".".join(["api", "groq", "com"]) + "/openai/v1"
 GEMINI_BASE = "https://" + ".".join(["generativelanguage", "googleapis", "com"]) + "/v1beta/openai/"
 
+EXCLUDED_KEYWORDS = ("whisper", "embed", "guard", "tts", "orpheus", "audio", "speech", "image", "vision", "veo", "imagen", "gemma-3n")
+
 class LLM:
     def __init__(self):
         self.providers = []
@@ -17,14 +19,14 @@ class LLM:
         groq_key = os.environ.get("GROQ_API_KEY", "").strip()
         if groq_key:
             client = openai.OpenAI(api_key=groq_key, base_url=GROQ_BASE)
-            model = self._pick_model(client, preferred=["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768", "gemma2-9b-it"])
+            model = self._pick_model(client, preferred=["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "qwen"])
             if model:
                 self.providers.append(("groq", client, model))
 
         gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
         if gemini_key:
             client = openai.OpenAI(api_key=gemini_key, base_url=GEMINI_BASE)
-            model = self._pick_model(client, preferred=["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-pro"])
+            model = self._pick_model(client, preferred=["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"])
             if model:
                 self.providers.append(("gemini", client, model))
 
@@ -32,20 +34,22 @@ class LLM:
             raise SystemExit("No working LLM providers found. Check GROQ_API_KEY / GEMINI_API_KEY.")
 
     def _pick_model(self, client: openai.OpenAI, preferred: list[str]) -> str | None:
-        """Auto-selects an available live model from the provider's /models list."""
+        """Selects a real text-generation chat model, strictly excluding audio/TTS/guard models."""
         try:
-            available = [m.id.replace("models/", "") for m in client.models.list().data]
-            log.info(f"Available models: {available[:6]}")
+            available = [
+                m.id.replace("models/", "")
+                for m in client.models.list().data
+                if not any(bad in m.id.lower() for bad in EXCLUDED_KEYWORDS)
+            ]
+            log.info(f"Filtered chat models: {available[:6]}")
             for p in preferred:
                 for a in available:
-                    if p in a:
+                    if p == a or (p in a and "preview" not in a):
                         return a
-            for a in available:
-                if "whisper" not in a and "embed" not in a and "guard" not in a and "tts" not in a:
-                    return a
+            if available:
+                return available[0]
         except Exception as e:
             log.warning(f"Could not list models ({e}), falling back to {preferred[0]}")
-            return preferred[0]
         return preferred[0]
 
     def parse(self, system: str, user: str, schema: type[BaseModel]) -> BaseModel:
@@ -69,9 +73,8 @@ class LLM:
                     temperature=0.2,
                 )
                 raw_text = completion.choices[0].message.content.strip()
-                # Strip markdown ```json fences if present
                 if raw_text.startswith("```"):
-                    raw_text = raw_text.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+                    raw_text = raw_text.split("\n", 1)[-1].rsplit("```", 1).strip()
                 parsed_obj = schema.model_validate_json(raw_text)
                 time.sleep(2.0)
                 return parsed_obj

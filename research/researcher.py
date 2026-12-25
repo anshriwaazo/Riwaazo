@@ -20,7 +20,6 @@ BAD_EMAIL_DOMAINS = (
 )
 
 def _extract_from_html(html: str) -> tuple[str, str]:
-    """Extracts clean business email and Indian mobile/landline number from HTML."""
     email, phone = "", ""
     raw_emails = re.findall(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", html)
     for e in raw_emails:
@@ -28,7 +27,6 @@ def _extract_from_html(html: str) -> tuple[str, str]:
             email = e.lower()
             break
 
-    # Match Indian mobile (+91 / 91 / 0 + 10 digits starting 6-9) or Lucknow landline (0522-xxxxxxx)
     raw_phones = re.findall(r"(?:(?:\+91|91|0)[\-\s]?)?[6-9]\d{9}|0522[\-\s]?\d{7}", html)
     if raw_phones:
         phone = raw_phones[0].strip()
@@ -36,12 +34,9 @@ def _extract_from_html(html: str) -> tuple[str, str]:
     return email, phone
 
 def _crawl_website_for_contacts(base_url: str) -> tuple[str, str]:
-    """Crawls homepage plus /contact and /about pages to find public email & phone."""
     email, phone = "", ""
     clean_base = base_url.rstrip("/")
-    pages_to_check = [clean_base, f"{clean_base}/contact", f"{clean_base}/contact-us", f"{clean_base}/about"]
-
-    for page in pages_to_check:
+    for page in [clean_base, f"{clean_base}/contact", f"{clean_base}/contact-us", f"{clean_base}/about"]:
         if email and phone:
             break
         try:
@@ -57,7 +52,6 @@ def _crawl_website_for_contacts(base_url: str) -> tuple[str, str]:
     return email, phone
 
 def research_lead(item: Item, company_name: str = "") -> dict:
-    """Runs a 4-stage multi-source waterfall to guarantee actionable contact info."""
     target = (
         company_name.strip()
         if company_name and company_name.lower() != "unknown"
@@ -82,15 +76,17 @@ def research_lead(item: Item, company_name: str = "") -> dict:
     skip_domains = [li_domain, "instagram.com", "facebook.com", "twitter.com", "x.com", "youtube.com", "zaubacorp.com", "tofler.in"]
 
     try:
-        with DDGS() as ddgs:
-            # STAGE 1: Hunt LinkedIn Decision-Maker (Founder, CEO, Director, HR, Admin, Operations)
+        with DDGS(timeout=15) as ddgs:
             li_queries = [
                 f'site:{li_domain}/in "{target}" "Lucknow" (Founder OR CEO OR Director OR HR OR Admin OR People OR Manager)',
                 f'site:{li_domain}/in "{target}" (Founder OR Director OR HR OR Admin OR Owner)',
                 f'site:{li_domain}/company "{target}"',
             ]
             for q in li_queries:
-                hits = list(ddgs.text(q, max_results=3))
+                try:
+                    hits = list(ddgs.text(q, region="in-en", backend="yahoo,duckduckgo", max_results=3))
+                except Exception:
+                    hits = []
                 if hits:
                     top = hits[0]
                     title_parts = top.get("title", "").split("-")
@@ -100,14 +96,16 @@ def research_lead(item: Item, company_name: str = "") -> dict:
                     break
                 time.sleep(0.8)
 
-            # STAGE 2: Hunt Official Website & Search Snippets for Email / Phone
             web_queries = [
                 f'"{target}" "Lucknow" official website',
                 f'"{target}" "Lucknow" (contact OR email OR phone OR mobile OR "@")',
             ]
             snippet_pool = item.text + " " + item.title
             for q in web_queries:
-                hits = list(ddgs.text(q, max_results=4))
+                try:
+                    hits = list(ddgs.text(q, region="in-en", backend="yahoo,duckduckgo", max_results=4))
+                except Exception:
+                    hits = []
                 for h in hits:
                     href = h.get("href", "")
                     if not result["website"] and href.startswith("http") and not any(d in href.lower() for d in skip_domains):
@@ -121,7 +119,6 @@ def research_lead(item: Item, company_name: str = "") -> dict:
             if p_snip:
                 result["phone"] = p_snip
 
-            # STAGE 3: Crawl Official Website (/contact, /contact-us, /about) if Email or Phone still missing
             if result["website"] and (not result["email"] or not result["phone"]):
                 site_e, site_p = _crawl_website_for_contacts(result["website"])
                 if not result["email"] and site_e:
@@ -129,7 +126,6 @@ def research_lead(item: Item, company_name: str = "") -> dict:
                 if not result["phone"] and site_p:
                     result["phone"] = site_p
 
-            # STAGE 4: Fallback 1-Click LinkedIn People Search URL so you ALWAYS have a direct contact path
             if not result["linkedin_url"]:
                 encoded = urllib.parse.quote(f"{target} Lucknow HR OR Founder")
                 result["linkedin_url"] = f"https://www.{li_domain}/search/results/people/?keywords={encoded}"
@@ -141,3 +137,4 @@ def research_lead(item: Item, company_name: str = "") -> dict:
         log.warning(f"Contact hunter error for {target}: {e}")
 
     return result
+
