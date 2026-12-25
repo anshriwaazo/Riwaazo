@@ -44,3 +44,5 @@ def mark_row_sent(row_num: int):
         requests.post(webhook_url, json={"secret": secret, "action": "mark_sent", "row": row_num}, timeout=15)
     except Exception as e:
         log.warning(f"Failed to mark row {row_num} as SENT: {e}")
+        get_approved_leads = fetch_approved_leads
+
