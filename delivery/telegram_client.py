@@ -43,8 +43,8 @@ def send_research_report(leads: list[dict]):
         res = entry["research"]
         lines.append(
             f"🏢 {brief.company_name} (Score: {brief.score}/10)\n"
-            f"👤 {res['contact_name']} ({res['contact_role']})\n"
-            f"🔗 {res['contact_profile']}"
+            f"👤 {res.get('contact_name', 'N/A')} ({res.get('contact_role', 'N/A')})\n"
+            f"🔗 {res.get('linkedin_url', 'N/A')}"
         )
     msg = "🔍 [VP of Growth & Researcher — Lucknow]\n\n" + "\n\n".join(lines)
     _send_telegram("RESEARCHER_BOT_TOKEN", msg)
@@ -64,7 +64,7 @@ def send_executive_brief(leads: list[dict]):
             f"Company: {brief.company_name}\n"
             f"Trigger: {brief.trigger_summary}\n"
             f"Package: {brief.package_recommendation}\n"
-            f"Decision-Maker: {res['contact_name']} — {res['contact_profile']}\n"
+            f"Decision-Maker: {res.get('contact_name', 'N/A')} — {res.get('linkedin_url', 'N/A')}\n"
             f"Source: {item.url}\n\n"
             f"✍️ Suggested Opener:\n\"{brief.outreach_opener}\""
         )
