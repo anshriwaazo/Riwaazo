@@ -2,7 +2,18 @@ company_profile:
   name: "Riwaazo Celebrations Private Limited"
   cities: ["Lucknow"]
   hub_locations: ["Gomti Nagar", "Vibhuti Khand", "Hazratganj", "Shaheed Path", "Indira Nagar"]
-  excluded_sectors: ["hotel", "venue", "event planner", "event management", "bank", "banking", "finance", "nbfc", "wedding"]
+  # Exclusions are deliberately narrow: competing event-management companies and
+  # government notices ONLY. Hotels, venues, banks, finance firms, schools and
+  # companies of any size are valid prospects and must NOT be rejected here.
+  excluded_sectors:
+    - "event planner"
+    - "event management"
+    - "wedding planner"
+    - "government"
+    - "govt"
+    - "ministry"
+    - "tender notice"
+    - "sarkari"
   packages:
     pilot: "Half-day (30-40 guests)"
     team: "Team/Boardroom day (20-80 guests)"
@@ -13,3 +24,5 @@ company_profile:
 search_limits:
   results_per_query: 10
   freshness: "month"
+  # Items older than this many days are treated as stale/irrelevant.
+  max_age_days: 45

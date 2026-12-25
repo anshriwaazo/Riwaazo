@@ -13,6 +13,8 @@ GEMINI_BASE = "https://" + ".".join(["generativelanguage", "googleapis", "com"])
 EXCLUDED_KEYWORDS = ("whisper", "embed", "guard", "tts", "orpheus", "audio", "speech", "image", "vision", "veo", "imagen", "gemma-3n")
 
 class LLM:
+    groq_delay = 18.0  # >=18s between Groq calls to stay under 8,000 tokens/minute
+
     def __init__(self):
         self.providers = []
 
@@ -81,7 +83,7 @@ class LLM:
                 return parsed_obj
             except Exception as e:
                 log.warning(f"{name} ({model}) failed: {e}. Trying next provider...")
-                time.sleep(5.0)
+                time.sleep(self.groq_delay if name == "groq" else 5.0)
 
         raise Exception("All LLM providers failed.")
 
