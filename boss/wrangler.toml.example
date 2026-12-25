@@ -1,0 +1,14 @@
+name = "riwaazo-boss"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# Free plan only. Do NOT put secret values in this file.
+# Set each secret with: wrangler secret put <NAME>
+#   BOSS_WEBHOOK_SECRET  - Telegram webhook secret token (header check)
+#   BOSS_BOT_TOKEN       - single Boss Telegram bot token
+#   BOSS_CHAT_ID         - Chairperson's Telegram chat ID (only chat allowed)
+#   GITHUB_TOKEN         - PAT with Actions:write on anshriiwaazo/Riwaazo
+#   GITHUB_REPO          - anshriwaazo/Riwaazo
+
+[observability]
+enabled = false

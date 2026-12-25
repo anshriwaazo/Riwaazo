@@ -1,0 +1,45 @@
+name: Riwaazo Boss
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "Boss job to run"
+        required: true
+        default: "show_leads"
+        type: choice
+        options:
+          - "show_leads"
+
+# Queue concurrent Boss requests instead of cancelling or dropping them.
+concurrency:
+  group: riwaazo-boss-chat
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  boss:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BOSS_BOT_TOKEN: ${{ secrets.BOSS_BOT_TOKEN }}
+      BOSS_CHAT_ID: ${{ secrets.BOSS_CHAT_ID }}
+      SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+      SHEET_SECRET: ${{ secrets.SHEET_SECRET }}
+      WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+      - name: Install dependencies
+        run: pip install openai requests pydantic PyYAML
+      - name: Run Stage 1 tests
+        run: PYTHONPATH=. python test_boss_stage1.py
+      - name: Run Boss job
+        run: PYTHONPATH=. python boss/run_stage1.py "${{ inputs.job }}"
