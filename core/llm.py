@@ -6,17 +6,20 @@ import openai
 
 log = logging.getLogger("leadradar")
 
+GROQ_BASE = "https://" + ".".join(["api", "groq", "com"]) + "/openai/v1"
+GEMINI_BASE = "https://" + ".".join(["generativelanguage", "googleapis", "com"]) + "/v1beta/openai/"
+
 PROVIDERS = {
     "groq": {
         "key": "GROQ_API_KEY",
         "model": "llama-3.3-70b-versatile",
-        "base_url": "https://" + "https://groq.com"
+        "base_url": GROQ_BASE,
     },
     "gemini": {
         "key": "GEMINI_API_KEY",
         "model": "gemini-2.5-flash",
-        "base_url": "https://" + "https://googleapis.com",
-    }
+        "base_url": GEMINI_BASE,
+    },
 }
 
 class LLM:
@@ -26,7 +29,7 @@ class LLM:
             key = os.environ.get(spec["key"], "").strip()
             if key:
                 self.clients[name] = openai.OpenAI(api_key=key, base_url=spec["base_url"])
-        
+
         if not self.clients:
             raise SystemExit("No LLM API keys found in environment.")
 
@@ -45,6 +48,7 @@ class LLM:
             except Exception as e:
                 log.warning(f"{provider_name} failed: {e}. Retrying with next provider...")
                 time.sleep(2.5)
-        
+
         raise Exception("All LLM providers failed.")
+
 
