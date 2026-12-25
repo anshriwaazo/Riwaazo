@@ -63,25 +63,32 @@ def run_pipeline():
         
         mark_as_contacted(item.title, item.url)
 
-        lines = [
-            f"COMPANY: {brief.company_name} (Score: {brief.score}/10)",
-            f"ABOUT / TRIGGER: {brief.trigger_summary}",
-            f"SUGGESTED PACKAGE: {brief.package_recommendation}",
-        ]
-        if res.get("contact_name"):
-            lines.append(f"CONTACT PERSON: {res['contact_name']} ({res['contact_role']})")
-        if res.get("linkedin_url"):
-            lines.append(f"LINKEDIN LINK: {res['linkedin_url']}")
-        if res.get("website"):
-            lines.append(f"WEBSITE: {res['website']}")
-        if res.get("email"):
-            lines.append(f"EMAIL: {res['email']}")
-        if res.get("phone"):
-            lines.append(f"PHONE: {res['phone']}")
-        lines.append(f"ORIGINAL POST: {item.url}")
-        lines.append(f"MESSAGE TO SEND: {brief.outreach_opener}")
-
-        sheets_client.send_to_sheets("\n".join(lines))
+        payload = {
+            "company_name": brief.company_name,
+            "trigger_summary": brief.trigger_summary,
+            "package": brief.package_recommendation,
+            "contact_name": res.get("contact_name", "N/A"),
+            "linkedin_url": res.get("linkedin_url", "N/A"),
+            "website": res.get("website", "N/A"),
+            "email": res.get("email", "N/A"),
+            "phone": res.get("phone", "N/A"),
+            "wa_link": f"https://wa.me/{res['phone'].replace(' ', '').replace('+', '')}" if res.get("phone") and res.get("phone") != "not found" else "N/A",
+            "subject": brief.email_subject,
+            "body": brief.email_body,
+            "dm_copy": brief.linkedin_dm,
+            "status": "PENDING"
+        }
+        sheets_client.send_to_sheets(payload)
+        
+    # Check for approved leads and send emails
+    approved_leads = sheets_client.get_approved_leads()
+    sent_count = 0
+    for lead in approved_leads:
+        if sent_count >= 5: break
+        from delivery.email_client import send_email
+        send_email(lead['email'], lead['subject'], lead['body'])
+        sheets_client.mark_as_sent(lead['row_id'])
+        sent_count += 1
 
     telegram_client.send_research_report(final_leads)
     telegram_client.send_executive_brief(final_leads)

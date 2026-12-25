@@ -5,28 +5,37 @@ on:
     - cron: '17 2 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   run:
     runs-on: ubuntu-latest
     env:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-      SCOUT_BOT_TOKEN: ${{ secrets.SCOUT_BOT_TOKEN }}
-      RESEARCHER_BOT_TOKEN: ${{ secrets.RESEARCHER_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
-      WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+      SHEET_SECRET: ${{ secrets.SHEET_SECRET }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GMAIL_USER: ${{ secrets.GMAIL_USER }}
+      GMAIL_PASSWORD: ${{ secrets.GMAIL_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
           python-version: '3.10'
       - name: Install dependencies
-        run: pip install openai ddgs duckduckgo-search feedparser pydantic httpx requests PyYAML
+        run: pip install -r <(echo "duckduckgo-search feedparser pydantic httpx requests PyYAML openai")
       - name: Run Pipeline
-        run: PYTHONPATH=. python main.py
-
-
-
+        run: python main.py
+      - name: Save Duplicate Memory
+        run: |
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email 'github-actions[bot]@users.noreply.github.com'
+          git add data/memory.json || true
+          git commit -m "Update lead memory" || true
+          git push || true
