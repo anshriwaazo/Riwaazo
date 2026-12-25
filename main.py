@@ -80,16 +80,7 @@ def run_pipeline():
         }
         sheets_client.send_to_sheets(payload)
         
-    # Check for approved leads and send emails
-    approved_leads = sheets_client.get_approved_leads()
-    sent_count = 0
-    for lead in approved_leads:
-        if sent_count >= 5: break
-        from delivery.email_client import send_email
-        send_email(lead['email'], lead['subject'], lead['body'])
-        sheets_client.mark_as_sent(lead['row_id'])
-        sent_count += 1
-
+    # 5. Telegram Digest
     telegram_client.send_research_report(final_leads)
     telegram_client.send_executive_brief(final_leads)
 

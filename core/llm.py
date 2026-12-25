@@ -26,7 +26,7 @@ class LLM:
         gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
         if gemini_key:
             client = openai.OpenAI(api_key=gemini_key, base_url=GEMINI_BASE)
-            model = self._pick_model(client, preferred=["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"])
+            model = self._pick_model(client, preferred=["gemini-2.0-flash", "gemini-1.5-flash"])
             if model:
                 self.providers.append(("gemini", client, model))
 
@@ -76,11 +76,11 @@ class LLM:
                 if raw_text.startswith("```"):
                     raw_text = raw_text.split("\n", 1)[-1].rsplit("```", 1).strip()
                 parsed_obj = schema.model_validate_json(raw_text)
-                time.sleep(2.0)
+                time.sleep(5.0) # Increased delay to avoid 429
                 return parsed_obj
             except Exception as e:
                 log.warning(f"{name} ({model}) failed: {e}. Trying next provider...")
-                time.sleep(2.0)
+                time.sleep(5.0) # Increased delay
 
         raise Exception("All LLM providers failed.")
 
