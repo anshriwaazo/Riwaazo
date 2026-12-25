@@ -33,22 +33,20 @@ def run_pipeline():
     items = web.collect(config.get("search_limits", {}), ctx)
     items += rss.collect(config.get("search_limits", {}), ctx)
 
-    # Filter out LinkedIn job pages before Scout even reports them
     seen_urls = set()
     unique_items = []
     for it in items:
-        if "/jobs/" in it.url.lower() or "https://linkedin.com" in it.url.lower():
-            continue
         if it.url not in seen_urls:
             seen_urls.add(it.url)
             unique_items.append(it)
 
     telegram_client.send_scout_report(len(unique_items), [i.title for i in unique_items])
 
-    # Stage 2: VP of Growth & AI Qualifier (Accepts any valid Lucknow business >= 4)
+    # Stage 2: VP of Growth & AI Qualifier
     scored_leads = qualifier.filter_and_score(unique_items)
+    log.info(f"Qualified {len(scored_leads)} Lucknow B2B leads")
 
-    # Stage 3: Deep Contact Research & Stage 4: Clean Sheet + Telegram Brief
+    # Stage 3: Deep Contact Research & Stage 4: Plain-English Sheet + Telegram Brief
     final_leads = []
     for item, brief in scored_leads[:8]:
         res = research_lead(item, brief.company_name)
@@ -59,21 +57,21 @@ def run_pipeline():
         })
 
         lines = [
-            f"COMPANY: {brief.company_name} (Fit: {brief.score}/10)",
-            f"WHY REACH OUT: {brief.trigger_summary}",
-            f"BEST PACKAGE: {brief.package_recommendation}",
+            f"COMPANY: {brief.company_name} (Score: {brief.score}/10)",
+            f"ABOUT / TRIGGER: {brief.trigger_summary}",
+            f"SUGGESTED PACKAGE: {brief.package_recommendation}",
         ]
         if res.get("contact_name"):
             lines.append(f"CONTACT PERSON: {res['contact_name']} ({res['contact_role']})")
         if res.get("linkedin_url"):
-            lines.append(f"LINKEDIN: {res['linkedin_url']}")
+            lines.append(f"LINKEDIN LINK: {res['linkedin_url']}")
         if res.get("website"):
             lines.append(f"WEBSITE: {res['website']}")
         if res.get("email"):
             lines.append(f"EMAIL: {res['email']}")
         if res.get("phone"):
             lines.append(f"PHONE: {res['phone']}")
-        lines.append(f"POST LINK: {item.url}")
+        lines.append(f"ORIGINAL POST: {item.url}")
         lines.append(f"MESSAGE TO SEND: {brief.outreach_opener}")
 
         sheets_client.send_to_sheets("\n".join(lines))
@@ -83,6 +81,7 @@ def run_pipeline():
 
 if __name__ == "__main__":
     run_pipeline()
+
 
 
 
