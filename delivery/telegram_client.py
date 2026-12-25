@@ -1,24 +1,29 @@
-import requests
 import os
+import requests
 import logging
 
 log = logging.getLogger("leadradar")
 
-def send_digest(prospects: list):
-    token = os.environ.get("TELEGRAM_BOT_TOKEN")
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID")
-    
+def send_digest(prospects):
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    chat_id = os.getenv("TELEGRAM_CHAT_ID")
     if not token or not chat_id:
-        log.error("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID")
+        log.warning("Telegram credentials missing")
         return
 
-    message = "Riwaazo Prospect Engine Digest:\n\n"
-    for p in prospects:
-        message += f"- {p.title} (Score: {p.score})\n"
-        
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    if not prospects:
+        message = "Riwaazo Prospect Engine: No new leads found today."
+    else:
+        message = f"Riwaazo Prospect Engine: Found {len(prospects)} leads!\n\n"
+        for p in prospects:
+            title = p.get("title", "Untitled") if isinstance(p, dict) else getattr(p, "title", "Untitled")
+            score = p.get("score", "N/A") if isinstance(p, dict) else getattr(p, "score", "N/A")
+            message += f"- {title} (Score: {score})\n"
+
+    url = f"https://telegram.org{token}/sendMessage"
     try:
-        requests.post(url, json={"chat_id": chat_id, "text": message})
+        resp = requests.post(url, json={"chat_id": chat_id, "text": message}, timeout=15)
+        resp.raise_for_status()
         log.info("Successfully sent digest to Telegram")
     except Exception as e:
-        log.error("Failed to send digest to Telegram: %s", e)
+        log.error(f"Failed to send Telegram digest: {e}")
