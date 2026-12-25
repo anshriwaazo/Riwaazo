@@ -3,10 +3,8 @@ import yaml
 from scouts import web, rss
 from research.qualifier import Qualifier
 from research.researcher import research_lead
-from core.llm import LLM
 from delivery import sheets_client, telegram_client
 
-# Setup logging
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("leadradar")
 
@@ -17,36 +15,57 @@ def load_config():
 def run_pipeline():
     config = load_config()
     qualifier = Qualifier(config)
-    
-    # Context (simplified)
+
     class Context:
-        queries = ["corporate offsite", "new office launch", "team building"]
-        since = None # Simplified
-    
+        queries = [
+            'site:https://linkedin.com "Lucknow" ("corporate offsite" OR "team outing" OR "annual day")',
+            'site:https://linkedin.com "Lucknow" ("new office" OR "office launch" OR "team building")',
+            'site:https://linkedin.com ("Gomti Nagar" OR "Vibhuti Khand" OR "Hazratganj") ("team" OR "event" OR "office")',
+            '"Lucknow" ("new office" OR "branch opening" OR "expansion" OR "funding") corporate',
+            '"Lucknow" ("annual day" OR "corporate event" OR "team offsite")',
+        ]
+        since = None
+
     ctx = Context()
-    
-    # 1. Collect
+
+    # Stage 1: Lucknow Signal Scout
     items = web.collect(config.get("search_limits", {}), ctx)
     items += rss.collect(config.get("search_limits", {}), ctx)
-    
-    # 2. Filter & Score
-    scored_leads = qualifier.filter_and_score(items)
-    
-    # 3. Research (Top 5)
+
+    # Deduplicate by URL
+    seen_urls = set()
+    unique_items = []
+    for it in items:
+        if it.url not in seen_urls:
+            seen_urls.add(it.url)
+            unique_items.append(it)
+
+    telegram_client.send_scout_report(len(unique_items), [i.title for i in unique_items])
+
+    # Stage 2: VP of Growth & AI Qualifier (Lucknow B2B Score >= 7)
+    scored_leads = qualifier.filter_and_score(unique_items)
+
+    # Stage 3: Decision-Maker Research & Stage 4: Chief of Staff Delivery (Top 5)
     final_leads = []
-    for item, score_data in scored_leads[:5]:
-        research_data = research_lead(item)
+    for item, brief in scored_leads[:5]:
+        research_data = research_lead(item, brief.company_name)
         final_leads.append({
             "item": item,
-            "score": score_data,
-            "research": research_data
+            "brief": brief,
+            "research": research_data,
         })
-        
-        # 4. Delivery
-        sheets_client.send_to_sheets(f"Lead: {item.title}, Score: {score_data.score}")
-        
-    # 5. Telegram Digest
-    telegram_client.send_digest([{"title": l["item"].title, "score": l["score"].score} for l in final_leads])
+
+        sheet_row = (
+            f"{brief.company_name} | Score: {brief.score}/10 | "
+            f"Pkg: {brief.package_recommendation} | "
+            f"Contact: {research_data['contact_name']} ({research_data['contact_profile']}) | "
+            f"Trigger: {brief.trigger_summary} | Opener: {brief.outreach_opener}"
+        )
+        sheets_client.send_to_sheets(sheet_row)
+
+    telegram_client.send_research_report(final_leads)
+    telegram_client.send_executive_brief(final_leads)
 
 if __name__ == "__main__":
     run_pipeline()
+
