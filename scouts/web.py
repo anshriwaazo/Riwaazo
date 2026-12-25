@@ -1,4 +1,4 @@
-"""Web search for Lucknow corporate signals without logging in (no account, no ban risk)."""
+"""Web search for Lucknow corporate signals using reliable search backends."""
 
 from __future__ import annotations
 
@@ -12,8 +12,6 @@ from leadradar.models import Item
 
 log = logging.getLogger("leadradar")
 
-FRESHNESS = {"day": "d", "week": "w", "month": "m"}
-
 def date_from_url(url: str) -> datetime | None:
     m = re.search(r"(?:activity[-:]|ugcPost[-:]|share[-:])(\d{18,20})", url)
     if m and "linkedin.com" in url:
@@ -22,10 +20,10 @@ def date_from_url(url: str) -> datetime | None:
 
 def _ddgs_search(query: str, conf: dict) -> list[dict]:
     log.info("Searching: %s", query)
-    res = DDGS().text(
+    res = DDGS(timeout=15).text(
         query,
-        region=conf.get("region", "in-en"),
-        timelimit=FRESHNESS.get(conf.get("freshness", "month"), "m"),
+        region="in-en",
+        backend="yahoo,duckduckgo",
         max_results=conf.get("results_per_query", 10),
     )
     return [{"url": r["href"], "title": r.get("title", ""), "text": r.get("body", "")} for r in res or []]
@@ -61,3 +59,4 @@ def collect(conf: dict, ctx) -> list[Item]:
             )
         )
     return items
+
