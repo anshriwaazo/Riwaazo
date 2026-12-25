@@ -1,6 +1,7 @@
 company_profile:
   name: "Riwaazo Celebrations Private Limited"
-  cities: ["Mumbai", "Bengaluru", "Lucknow"]
+  cities: ["Lucknow"] # Strictly Lucknow
+  hub_locations: ["Gomti Nagar", "Vibhuti Khand", "Hazratganj", "Shaheed Path", "Indira Nagar"]
   packages:
     pilot: "Half-day (30-40 guests)"
     team: "Team/Boardroom day (20-80 guests)"
@@ -10,4 +11,5 @@ company_profile:
 
 search_limits:
   results_per_query: 10
-  freshness: "month" # options: day, week, month
+  freshness: "month"
+
