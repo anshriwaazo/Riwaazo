@@ -45,4 +45,5 @@ def mark_row_sent(row_num: int):
     except Exception as e:
         log.warning(f"Failed to mark row {row_num} as SENT: {e}")
         get_approved_leads = fetch_approved_leads
+get_approved_leads = fetch_approved_leads
 
