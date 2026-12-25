@@ -1,192 +1,73 @@
-"""One structured-output call, three kinds of provider.
-
-- anthropic          Claude (default) — official `anthropic` SDK.
-- openai             ChatGPT models — official `openai` SDK.
-- gemini             Google Gemini through its OpenAI-compatible endpoint.
-- openai_compatible  Anything else that speaks the OpenAI API (OpenRouter, Groq,
-                     Together, a local Ollama…): set `scoring.base_url`.
-
-Every provider returns the same `Result`, so the scorer and the config generator
-don't care which one is configured.
-"""
+"""VP of Growth & AI Chief of Staff Qualifier for Lucknow Corporate Leads."""
 
 from __future__ import annotations
-
 import logging
-import os
-from dataclasses import dataclass, field
-
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from leadradar.models import Item
+from core.llm import LLM
 
 log = logging.getLogger("leadradar")
 
-PROVIDERS = {
-    "anthropic": {"key": "ANTHROPIC_API_KEY", "model": "claude-haiku-4-5", "base_url": None},
-    "openai": {"key": "OPENAI_API_KEY", "model": "gpt-5-mini", "base_url": None},
-    "gemini": {
-        "key": "GEMINI_API_KEY",
-        "model": "gemini-3.8-flash",
-        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
-    },
-    "openai_compatible": {"key": "LLM_API_KEY", "model": None, "base_url": None},
-}
+class LeadBrief(BaseModel):
+    company_name: str = Field(description="Extracted B2B company name, or 'Unknown'")
+    is_valid_lucknow_b2b: bool = Field(description="True only if B2B private company in Lucknow (30-500 staff), False for banks, govt, colleges, jobs, or event planners")
+    score: int = Field(..., ge=1, le=10, description="Intent & fit score 1-10")
+    trigger_summary: str = Field(description="Short 1-line summary of the Lucknow event/expansion trigger")
+    package_recommendation: str = Field(description="Best matching Riwaazo package")
+    outreach_opener: str = Field(description="3-sentence conversational DM/WhatsApp opener referencing their exact Lucknow trigger and Riwaazo's single-contract GST execution")
 
-# USD per million tokens (input, output, cached input) — only for the cost estimate in logs.
-# Unknown models just log tokens; set `scoring.price: [input, output]` to get an estimate.
-PRICES = {
-    "claude-opus-5-5": (4.0, 20.0, 0.20),
-    "claude-sonnet-5-5": (2.0, 10.0, 0.20),
-    "claude-haiku-4-5": (1.0, 5.0, 0.10),
-    "gpt-5-mini": (0.25, 2.0, 0.025),
-    "gpt-5-nano": (0.05, 0.40, 0.005),
-    "gpt-4o-mini": (0.15, 0.60, 0.075),
-}
+class Qualifier:
+    def __init__(self, config: dict):
+        self.config = config
+        self.llm = LLM()
 
+    def is_noise(self, text: str, title: str, url: str) -> bool:
+        """Fast pre-filter to block jobs, banks, govt, colleges, and competing planners."""
+        noise_keywords = [
+            "bank", "banking", "government", "govt", "ministry", "tender",
+            "event planner", "event management", "wedding planner", "banquet",
+            "hiring", "vacancy", "job opening", "intern", "university", "college"
+        ]
+        combined = f"{text} {title} {url}".lower()
+        if "/jobs/" in url.lower():
+            return True
+        return any(keyword in combined for keyword in noise_keywords)
 
-class RateLimited(Exception):
-    pass
-
-
-@dataclass
-class Result:
-    parsed: BaseModel | None
-    stop: str  # ok | refusal | truncated | unusable
-    detail: str = ""
-    usage: dict = field(default_factory=dict)
-
-
-def detect_provider() -> str:
-    """For `init --describe`: use whichever key the user has set."""
-    for name in ("anthropic", "openai", "gemini"):
-        if os.environ.get(PROVIDERS[name]["key"], "").strip():
-            return name
-    return "anthropic"
-
-
-class LLM:
-    def __init__(self, scoring: dict):
-        self.provider = scoring.get("provider") or "anthropic"
-        if self.provider not in PROVIDERS:
-            raise SystemExit(f"scoring.provider must be one of: {', '.join(PROVIDERS)}")
-        spec = PROVIDERS[self.provider]
-        self.model = scoring.get("model") or spec["model"]
-        if not self.model:
-            raise SystemExit("scoring.model is required for provider openai_compatible")
-        self.effort = scoring.get("effort") or "low"
-        price = scoring.get("price")
-        self.price = (float(price[0]), float(price[1]), float(price[2]) if len(price) > 2 else 0.0) if price else PRICES.get(self.model)
-        key = os.environ.get(spec["key"], "").strip()
-        if not key:
-            raise SystemExit(f"scoring.provider={self.provider} needs {spec['key']} in .env / GitHub secrets")
-
-        if self.provider == "anthropic":
-            import anthropic
-
-            self.client = anthropic.Anthropic(api_key=key)
-        else:
-            from openai import OpenAI
-
-            base_url = scoring.get("base_url") or spec["base_url"]
-            if self.provider == "openai_compatible" and not base_url:
-                raise SystemExit("scoring.base_url is required for provider openai_compatible")
-            self.client = OpenAI(api_key=key, base_url=base_url)
-            self._send_effort = True  # dropped automatically if the model rejects it
-
-    def describe(self) -> str:
-        return f"{self.provider}/{self.model}"
-
-    def cost(self, usage: dict) -> float | None:
-        if not self.price:
+    def evaluate_item(self, item: Item) -> LeadBrief | None:
+        """Uses Groq/Gemini with fallback to qualify Lucknow B2B fit and draft outreach."""
+        if self.is_noise(item.text, item.title, item.url):
             return None
-        pin, pout, pcache = self.price
-        fresh = usage.get("input", 0) - usage.get("cache_read", 0) if self.provider != "anthropic" else usage.get("input", 0)
-        return (
-            (fresh + usage.get("cache_write", 0) * 1.25) * pin
-            + usage.get("output", 0) * pout
-            + usage.get("cache_read", 0) * pcache
-        ) / 1e6
 
-    def parse(self, system: str, user: str, schema: type[BaseModel], max_tokens: int = 16000) -> Result:
-        if self.provider == "anthropic":
-            return self._anthropic(system, user, schema, max_tokens)
-        return self._openai(system, user, schema, max_tokens)
+        system_prompt = (
+            "You are the VP of Growth & AI Chief of Staff for Riwaazo Celebrations Private Limited in Lucknow, India. "
+            "Riwaazo offers corporate event management in Lucknow (Gomti Nagar, Vibhuti Khand, Hazratganj, Shaheed Path, Indira Nagar) "
+            "with single-contract GST execution, itemised quotes in 48 hours, and milestone payments (40/40/20).\n"
+            "Packages:\n"
+            "1. Pilot half-day (30-40 guests, 4 hours, venue/in-office setup, food, 1 activity, host)\n"
+            "2. Team or boardroom day (20-80 guests, full day, venue, AV, seating, meals, games)\n"
+            "3. Offsite day (50-150 guests, day trip out of Lucknow, venue, coaches, food, on-site Riwaazo lead)\n"
+            "4. Custom events (Product launches, conferences, annual days, brand activations)\n\n"
+            "Rules:\n"
+            "- Set is_valid_lucknow_b2b = True ONLY if this is a real private B2B company operating or expanding in Lucknow. "
+            "Reject banks, government offices, schools/colleges, job seekers, and competing event agencies.\n"
+            "- Score 7-10 only if there is a clear Lucknow corporate offsite, team outing, annual day, office launch, or expansion trigger.\n"
+            "- Write a warm, non-salesy 3-sentence DM/WhatsApp opener mentioning their Lucknow trigger and single-contract GST execution."
+        )
+        user_prompt = f"Title: {item.title}\nURL: {item.url}\nSnippet: {item.text}\nSource: {item.source}"
 
-    # ── Claude ────────────────────────────────────────────────────────────
-    def _anthropic(self, system, user, schema, max_tokens) -> Result:
-        import anthropic
-
-        options = {}
-        if not self.model.startswith("claude-haiku"):
-            # Effort and server-side fallback exist on the newer models only.
-            options = {
-                "output_config": {"effort": self.effort},
-                "betas": ["server-side-fallback-2026-07-01"],
-                "fallbacks": "default",
-            }
         try:
-            r = self.client.beta.messages.parse(
-                model=self.model,
-                max_tokens=max_tokens,
-                # Frozen system prompt -> cached across batches and runs.
-                system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-                messages=[{"role": "user", "content": user}],
-                output_format=schema,
-                **options,
-            )
-        except anthropic.RateLimitError as e:
-            raise RateLimited(str(e)) from e
-        usage = {
-            "input": r.usage.input_tokens,
-            "output": r.usage.output_tokens,
-            "cache_read": r.usage.cache_read_input_tokens or 0,
-            "cache_write": r.usage.cache_creation_input_tokens or 0,
-        }
-        if r.stop_reason == "refusal":
-            return Result(None, "refusal", str(r.stop_details), usage)
-        if r.stop_reason == "max_tokens":
-            return Result(None, "truncated", "", usage)
-        if r.parsed_output is None:
-            return Result(None, "unusable", str(r.stop_reason), usage)
-        return Result(r.parsed_output, "ok", "", usage)
+            brief = self.llm.parse(system=system_prompt, user=user_prompt, schema=LeadBrief)
+            if brief.is_valid_lucknow_b2b and brief.score >= 7:
+                return brief
+        except Exception as e:
+            log.warning(f"LLM evaluation skipped for {item.url}: {e}")
+        return None
 
-    # ── OpenAI / Gemini / compatible ──────────────────────────────────────
-    def _openai(self, system, user, schema, max_tokens) -> Result:
-        import openai
+    def filter_and_score(self, items: list[Item]) -> list[tuple[Item, LeadBrief]]:
+        results = []
+        for item in items[:20]:  # Cap raw items per run to keep execution fast & rate-limit safe
+            brief = self.evaluate_item(item)
+            if brief:
+                results.append((item, brief))
+        return sorted(results, key=lambda x: x[1].score, reverse=True)
 
-        kwargs = {
-            "model": self.model,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "response_format": schema,
-        }
-        # OpenAI's reasoning models only accept max_completion_tokens; others use max_tokens.
-        kwargs["max_completion_tokens" if self.provider == "openai" else "max_tokens"] = max_tokens
-        if self._send_effort:
-            kwargs["reasoning_effort"] = self.effort  # less thinking = cheaper triage
-        try:
-            c = self.client.chat.completions.parse(**kwargs)
-        except openai.BadRequestError as e:
-            if self._send_effort and "reasoning" in str(e).lower():
-                log.info("%s doesn't take reasoning_effort; retrying without it", self.model)
-                self._send_effort = False
-                return self._openai(system, user, schema, max_tokens)
-            raise
-        except openai.RateLimitError as e:
-            raise RateLimited(str(e)) from e
-        except openai.LengthFinishReasonError:
-            return Result(None, "truncated")
-        except openai.ContentFilterFinishReasonError:
-            return Result(None, "refusal", "content_filter")
-        u = c.usage
-        details = getattr(u, "prompt_tokens_details", None) if u else None
-        usage = {
-            "input": u.prompt_tokens if u else 0,
-            "output": u.completion_tokens if u else 0,
-            "cache_read": (getattr(details, "cached_tokens", 0) or 0) if details else 0,
-            "cache_write": 0,
-        }
-        msg = c.choices[0].message
-        if getattr(msg, "refusal", None):
-            return Result(None, "refusal", msg.refusal, usage)
-        if msg.parsed is None:
-            return Result(None, "unusable", c.choices[0].finish_reason or "", usage)
-        return Result(msg.parsed, "ok", "", usage)
