@@ -18,11 +18,11 @@ def run_pipeline():
 
     class Context:
         queries = [
-            'site:https://linkedin.com "Lucknow" ("corporate offsite" OR "team outing" OR "annual day")',
-            'site:https://linkedin.com "Lucknow" ("new office" OR "office launch" OR "team building")',
-            'site:https://linkedin.com ("Gomti Nagar" OR "Vibhuti Khand" OR "Hazratganj") ("team" OR "event" OR "office")',
-            '"Lucknow" ("new office" OR "branch opening" OR "expansion" OR "funding") corporate',
-            '"Lucknow" ("annual day" OR "corporate event" OR "team offsite")',
+            'site:https://linkedin.com "Lucknow" ("team" OR "celebration" OR "offsite" OR "annual day")',
+            'site:https://linkedin.com ("Gomti Nagar" OR "Vibhuti Khand" OR "Hazratganj") ("office" OR "company" OR "startup" OR "team")',
+            '"Lucknow" ("new office" OR "branch opening" OR "expansion" OR "startup" OR "IT company")',
+            '"Lucknow" ("corporate event" OR "team outing" OR "anniversary" OR "launch") company',
+            'site:instagram.com "Lucknow" ("office celebration" OR "team outing" OR "corporate event")',
         ]
         since = None
 
@@ -42,12 +42,12 @@ def run_pipeline():
 
     telegram_client.send_scout_report(len(unique_items), [i.title for i in unique_items])
 
-    # Stage 2: VP of Growth & AI Qualifier (Lucknow B2B Score >= 7)
+    # Stage 2: VP of Growth & AI Qualifier (Accepts any valid Lucknow B2B lead >= 4)
     scored_leads = qualifier.filter_and_score(unique_items)
 
-    # Stage 3: Decision-Maker Research & Stage 4: Chief of Staff Delivery (Top 5)
+    # Stage 3: Decision-Maker Research & Stage 4: Chief of Staff Delivery (Top 8)
     final_leads = []
-    for item, brief in scored_leads[:5]:
+    for item, brief in scored_leads[:8]:
         research_data = research_lead(item, brief.company_name)
         final_leads.append({
             "item": item,
@@ -68,4 +68,5 @@ def run_pipeline():
 
 if __name__ == "__main__":
     run_pipeline()
+
 
