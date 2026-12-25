@@ -26,6 +26,26 @@ def send_lead_to_sheets(lead_dict: dict):
     except Exception as e:
         log.error(f"Failed to send to Sheets: {e}")
 
+def fetch_leads(limit: int = 20) -> list[dict]:
+    """Read-only: most recent leads of ANY status (newest first), with source_url."""
+    webhook_url = os.environ.get("SHEET_WEBHOOK_URL", "").strip()
+    secret = os.environ.get("SHEET_SECRET", "").strip() or os.environ.get("WEBHOOK_SECRET", "").strip()
+    if not webhook_url or not secret:
+        return []
+
+    try:
+        resp = requests.get(
+            f"{webhook_url}?secret={secret}&action=list_leads&limit={limit}",
+            timeout=15,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        return data if isinstance(data, list) else []
+    except Exception as e:
+        log.warning(f"Could not fetch leads from Sheets: {e}")
+        return []
+
+
 def fetch_approved_leads() -> list[dict]:
     webhook_url = os.environ.get("SHEET_WEBHOOK_URL", "").strip()
     secret = os.environ.get("SHEET_SECRET", "").strip() or os.environ.get("WEBHOOK_SECRET", "").strip()
@@ -57,4 +77,5 @@ def mark_row_sent(email: str):
 # Aliases
 send_to_sheets = send_lead_to_sheets
 get_approved_leads = fetch_approved_leads
+get_leads = fetch_leads
 mark_as_sent = mark_row_sent

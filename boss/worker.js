@@ -3,6 +3,8 @@
  *
  * - Verifies X-Telegram-Bot-Api-Secret-Token against BOSS_WEBHOOK_SECRET.
  * - Replies ONLY to BOSS_CHAT_ID (Chairperson).
+ * - Understands plain English / Hindi via Gemini with Groq backup, with a
+ *   simple-command keyword fallback and a deterministic approval guard.
  * - Queues long jobs in GitHub Actions (boss.yml), which reports back.
  * - Never prints secrets and never sends anything to prospects.
  */
@@ -20,6 +22,19 @@ const ACTION_TERMS = [
   "sign", "book", "approve", "quote",
   "भेज", "डिलीट", "हटा", "बदल", "भुगतान", "खर्च",
 ];
+const SIMPLE_COMMANDS = [
+  "show leads", "list leads", "leads", "show prospects", "list prospects",
+  "लीड दिखाओ", "दिखाओ लीड", "लीड बताओ", "help", "start", "मदद",
+];
+const VALID_INTENTS = ["show_leads", "help", "approval_required", "unknown"];
+
+const INTENT_SYSTEM =
+  "You classify a Telegram message from the Chairperson of Riwaazo Celebrations (Lucknow). " +
+  "Respond ONLY with JSON: {\"intent\": \"show_leads\" | \"help\" | \"approval_required\" | \"unknown\"}. " +
+  "Rules: ANY request to send, email, message, publish, post, delete, change, pay, spend, sign, book or quote " +
+  "is 'approval_required'. ANY request in English, Hindi or Hinglish to see, list or show current leads or prospects " +
+  "is 'show_leads'. Greetings or asking what you can do is 'help'. Everything else is 'unknown'. " +
+  "Never assume an action was performed.";
 
 export function classifyIntent(text) {
   const low = String(text || "").trim().toLowerCase();
@@ -30,9 +45,80 @@ export function classifyIntent(text) {
   return "unknown";
 }
 
+async function callLLMIntent(endpoint, model, apiKey, text, fetchImpl) {
+  const resp = await fetchImpl(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: model,
+      messages: [
+        { role: "system", content: INTENT_SYSTEM },
+        { role: "user", content: String(text).slice(0, 500) },
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0,
+    }),
+  });
+  if (!resp.ok) throw new Error(`LLM HTTP ${resp.status}`);
+  const data = await resp.json();
+  const raw = data.choices && data.choices[0] && data.choices[0].message
+    ? data.choices[0].message.content : "";
+  const parsed = JSON.parse(String(raw));
+  return VALID_INTENTS.includes(parsed.intent) ? parsed.intent : null;
+}
+
+/** Gemini first, Groq backup, simple-command fallback. Approval guard always wins. */
+export async function resolveIntent(text, env, fetchImpl = fetch) {
+  const simple = classifyIntent(text);
+  if (simple === "approval_required" || simple === "help" || simple === "empty") {
+    return { intent: simple, source: "guard" };
+  }
+  const low = String(text || "").trim().toLowerCase();
+  if (SIMPLE_COMMANDS.includes(low)) {
+    return { intent: simple, source: "simple" };
+  }
+
+  const geminiKey = String(env.GEMINI_API_KEY || "").trim();
+  if (geminiKey) {
+    try {
+      const intent = await callLLMIntent(
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "gemini-flash-lite-latest",
+        geminiKey,
+        text,
+        fetchImpl
+      );
+      if (intent) return { intent, source: "gemini" };
+    } catch {
+      // fall through to Groq
+    }
+  }
+
+  const groqKey = String(env.GROQ_API_KEY || "").trim();
+  if (groqKey) {
+    try {
+      const intent = await callLLMIntent(
+        "https://api.groq.com/openai/v1/chat/completions",
+        "llama-3.1-8b-instant",
+        groqKey,
+        text,
+        fetchImpl
+      );
+      if (intent) return { intent, source: "groq" };
+    } catch {
+      // fall through to keyword fallback
+    }
+  }
+
+  return { intent: simple === "show_leads" ? "show_leads" : "unknown", source: "fallback" };
+}
+
 async function dispatchShowLeads(env, fetchImpl = fetch) {
-  const repo = String(env.GITHUB_REPO || "").trim();
-  const token = String(env.GITHUB_TOKEN || "").trim();
+  const repo = String(env.BOSS_REPO || "").trim();
+  const token = String(env.BOSS_DISPATCH_TOKEN || "").trim();
   if (!repo || !token) return false;
   try {
     const resp = await fetchImpl(
@@ -78,6 +164,7 @@ export async function handleUpdate(update, env, deps = {}) {
   const fetchImpl = deps.fetchImpl || fetch;
   const dispatch = deps.dispatch || (() => dispatchShowLeads(env, fetchImpl));
   const send = deps.send || ((text) => sendTelegram(env, text, fetchImpl));
+  const intentFn = deps.resolveIntent || ((text) => resolveIntent(text, env, fetchImpl));
 
   const msg = update && update.message;
   if (!msg || !msg.chat) return { ignored: true, dispatched: false, reply: "" };
@@ -89,7 +176,8 @@ export async function handleUpdate(update, env, deps = {}) {
   const text = String(msg.text || "").trim();
   if (!text) return { ignored: true, dispatched: false, reply: "" };
 
-  const intent = classifyIntent(text);
+  const decision = await intentFn(text);
+  const intent = decision && decision.intent ? decision.intent : "unknown";
   if (intent === "empty") return { ignored: true, dispatched: false, reply: "" };
 
   let reply;
@@ -98,12 +186,12 @@ export async function handleUpdate(update, env, deps = {}) {
     reply =
       "👋 Namaste, Chairperson. I am Riwaazo Boss (Stage 1).\n" +
       "Ask in English or Hindi: 'show leads' / 'लीड दिखाओ'.\n" +
-      "I read approved Lucknow leads from Google Sheets and report back with sources.\n" +
+      "I read the most recent Lucknow leads (any status) from Google Sheets and report back with sources.\n" +
       "I never message prospects or change records without your approval.";
   } else if (intent === "show_leads") {
     dispatched = await dispatch();
     reply = dispatched
-      ? "✅ Queued: reading your Lucknow leads and preparing a summary. I will report back here shortly."
+      ? "✅ Queued: reading your most recent Lucknow leads and preparing a summary. I will report back here shortly."
       : "⚠️ Could not queue the job (GitHub Actions dispatch failed or rate-limited). Nothing was sent or changed.";
   } else {
     if (intent === "approval_required") {
@@ -111,7 +199,7 @@ export async function handleUpdate(update, env, deps = {}) {
         "⛔ That involves sending, publishing, spending, signing or changing records, which needs your explicit approval and is not enabled in Stage 1.\n" +
         "What was NOT done: nothing was sent, changed, published or paid for.\n" +
         "What I need from you: confirm the exact action and recipient details, then approve it. " +
-        "I can still show you the current Lucknow leads with 'show leads'.";
+        "I can still show you the most recent Lucknow leads with 'show leads'.";
     } else {
       reply =
         "I received your message, but Stage 1 can only show leads (try 'show leads' or 'लीड दिखाओ').\n" +
@@ -121,7 +209,7 @@ export async function handleUpdate(update, env, deps = {}) {
   }
 
   await send(reply);
-  return { ignored: false, dispatched, reply };
+  return { ignored: false, dispatched, reply, intent };
 }
 
 export default {

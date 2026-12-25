@@ -4,32 +4,55 @@ import os
 import unittest
 from unittest.mock import patch
 
+from boss.intent import IntentDecision, classify_intent, resolve_intent
 from boss.minimal_data import ALLOWED_FIELDS, build_summary_prompt, minimal_lead
-from boss.run_stage1 import classify_intent, format_report, stage1
+from boss.run_stage1 import format_report, stage1
 from boss.telegram_out import send_telegram
+from delivery import sheets_client
 
 SAMPLE_LEADS = [
     {
         "company_name": "Taj Hotel Lucknow",
         "trigger_summary": "Hosting a 400-guest corporate annual day in Gomti Nagar",
         "package": "Custom celebration",
-        "status": "APPROVED",
+        "status": "PENDING",
         "email": "private@client.example",
         "phone": "9876543210",
         "body": "CONFIDENTIAL PITCH BODY",
         "dm_copy": "CONFIDENTIAL DM",
         "payment_amount": "500000",
-        "url": "https://example.com/taj-lucknow-event",
+        "source_url": "https://example.com/taj-lucknow-event",
     },
     {
         "company_name": "HDFC Bank Lucknow",
         "trigger_summary": "Vibhuti Khand branch team annual day",
         "package": "Team/Boardroom day",
-        "status": "APPROVED",
+        "status": "SENT",
         "email": "bank@client.example",
         "phone": "9123456789",
+        "source_url": "not found",
+    },
+    {
+        "company_name": "Old Row Pharma",
+        "trigger_summary": "Annual day in Indira Nagar",
+        "package": "Pilot half-day",
+        "status": "APPROVED",
+        "source_url": "not found",
     },
 ]
+
+
+class FakeLLM:
+    def __init__(self, decision=None, error=None):
+        self.decision = decision
+        self.error = error
+        self.calls = []
+
+    def parse(self, system, user, schema):
+        self.calls.append((system, user, schema))
+        if self.error:
+            raise self.error
+        return self.decision
 
 
 class BossStage1Tests(unittest.TestCase):
@@ -43,6 +66,22 @@ class BossStage1Tests(unittest.TestCase):
         self.assertEqual(classify_intent("make a website"), "unknown")
         self.assertEqual(classify_intent("   "), "empty")
 
+    def test_llm_intent_with_simple_fallback_and_approval_guard(self):
+        fake = FakeLLM(decision=IntentDecision(intent="show_leads"))
+        self.assertEqual(resolve_intent("mujhe lucknow ke latest leads dikha do", llm=fake), ("show_leads", "llm"))
+        self.assertEqual(len(fake.calls), 1)
+
+        # Simple commands work without any LLM call
+        fake2 = FakeLLM(error=RuntimeError("no keys"))
+        self.assertEqual(resolve_intent("show leads", llm=fake2), ("show_leads", "simple"))
+        self.assertEqual(len(fake2.calls), 0)
+
+        # Approval guard cannot be overridden by the LLM
+        self.assertEqual(resolve_intent("send emails to all prospects", llm=fake), ("approval_required", "guard"))
+
+        # Unusual wording with LLM down falls back honestly (unknown, not invented)
+        self.assertEqual(resolve_intent("aap kya kar sakte hain", llm=fake2), ("unknown", "fallback"))
+
     def test_minimal_data_strips_confidential_fields(self):
         safe = minimal_lead(SAMPLE_LEADS[0])
         self.assertEqual(set(safe), set(ALLOWED_FIELDS) | {"source_url"})
@@ -54,22 +93,26 @@ class BossStage1Tests(unittest.TestCase):
             self.assertNotIn(secret_text, system + user)
         self.assertIn("Taj Hotel Lucknow", user)
 
-    def test_stage1_show_leads_reports_with_sources(self):
+    def test_stage1_shows_all_statuses_and_not_found_sources(self):
         sent = []
         outcome = stage1(
-            "लीड दिखाओ",
+            "mujhe lucknow ke latest leads dikha do",
             fetcher=lambda: SAMPLE_LEADS,
-            llm_summary=lambda leads: "Two approved Lucknow prospects are ready for review.",
+            llm_summary=lambda leads: "Three recent Lucknow prospects across all statuses.",
             sender=sent.append,
+            intent_resolver=lambda text: resolve_intent(text, llm=FakeLLM(decision=IntentDecision(intent="show_leads"))),
         )
         self.assertEqual(outcome["intent"], "show_leads")
-        self.assertEqual(outcome["leads_count"], 2)
-        self.assertTrue(outcome["sent"])
+        self.assertEqual(outcome["intent_source"], "llm")
+        self.assertEqual(outcome["leads_count"], 3)
         self.assertEqual(len(sent), 1)
         report = sent[0]
-        self.assertIn("Taj Hotel Lucknow", report)
-        self.assertIn("HDFC Bank Lucknow", report)
-        self.assertIn("https://example.com/taj-lucknow-event", report)
+        self.assertIn("any status", report)
+        self.assertIn("Status: PENDING", report)
+        self.assertIn("Status: SENT", report)
+        self.assertIn("Status: APPROVED", report)
+        self.assertIn("Source: https://example.com/taj-lucknow-event", report)
+        self.assertIn("Source: not found", report)
         self.assertIn("No messages were sent outside this chat", report)
         self.assertNotIn("CONFIDENTIAL", report)
 
@@ -79,12 +122,7 @@ class BossStage1Tests(unittest.TestCase):
         def broken_llm(leads):
             raise RuntimeError("provider rate limited")
 
-        outcome = stage1(
-            "show leads",
-            fetcher=lambda: SAMPLE_LEADS,
-            llm_summary=broken_llm,
-            sender=sent.append,
-        )
+        outcome = stage1("show leads", fetcher=lambda: SAMPLE_LEADS, llm_summary=broken_llm, sender=sent.append)
         self.assertTrue(outcome["sent"])
         self.assertIn("AI summary unavailable", sent[0])
         self.assertIn("Taj Hotel Lucknow", sent[0])
@@ -101,12 +139,26 @@ class BossStage1Tests(unittest.TestCase):
         self.assertIn("Could not read Google Sheets", sent[0])
         self.assertIn("Nothing was changed or sent", sent[0])
 
-    def test_stage1_unknown_intent_is_never_a_dead_end(self):
-        sent = []
-        outcome = stage1("make a website", fetcher=lambda: SAMPLE_LEADS, sender=sent.append)
-        self.assertEqual(outcome["intent"], "unknown")
-        self.assertIn("What was NOT done", sent[0])
-        self.assertIn("What I need from you", sent[0])
+    def test_stage1_unknown_and_approval_intents_are_never_dead_ends(self):
+        sent_unknown = []
+        stage1("make a website", fetcher=lambda: SAMPLE_LEADS, sender=sent_unknown.append)
+        self.assertIn("What was NOT done", sent_unknown[0])
+        self.assertIn("What I need from you", sent_unknown[0])
+
+        sent_approval = []
+        stage1("send emails to all prospects", fetcher=lambda: SAMPLE_LEADS, sender=sent_approval.append)
+        self.assertIn("needs your explicit approval", sent_approval[0])
+        self.assertIn("What was NOT done", sent_approval[0])
+
+    def test_sheets_client_fetch_leads_uses_list_leads_action(self):
+        with patch.dict(os.environ, {"SHEET_WEBHOOK_URL": "https://sheet.example/exec", "SHEET_SECRET": "dummy"}), patch(
+            "delivery.sheets_client.requests.get"
+        ) as get:
+            get.return_value.json.return_value = SAMPLE_LEADS
+            leads = sheets_client.fetch_leads(limit=20)
+            self.assertEqual(len(leads), 3)
+            self.assertIn("action=list_leads", get.call_args.args[0])
+            self.assertIn("limit=20", get.call_args.args[0])
 
     def test_format_report_deterministic_without_headline(self):
         report = format_report(SAMPLE_LEADS, "")

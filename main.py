@@ -76,7 +76,8 @@ def run_pipeline():
             "subject": brief.email_subject,
             "body": brief.email_body,
             "dm_copy": brief.linkedin_dm,
-            "status": "PENDING"
+            "status": "PENDING",
+            "source_url": item.url or "not found"
         }
         sheets_client.send_to_sheets(payload)
         

@@ -2,13 +2,18 @@ name = "riwaazo-boss"
 main = "worker.js"
 compatibility_date = "2026-01-01"
 
-# Free plan only. Do NOT put secret values in this file.
+# Cloudflare Workers free plan only. Do NOT put secret values in this file.
 # Set each secret with: wrangler secret put <NAME>
-#   BOSS_WEBHOOK_SECRET  - Telegram webhook secret token (header check)
-#   BOSS_BOT_TOKEN       - single Boss Telegram bot token
-#   BOSS_CHAT_ID         - Chairperson's Telegram chat ID (only chat allowed)
-#   GITHUB_TOKEN         - PAT with Actions:write on anshriiwaazo/Riwaazo
-#   GITHUB_REPO          - anshriwaazo/Riwaazo
+#
+# Cloudflare secrets (all 7):
+#   BOSS_WEBHOOK_SECRET   - Telegram webhook secret token (X-Telegram-Bot-Api-Secret-Token)
+#   BOSS_BOT_TOKEN        - single Boss Telegram bot token
+#   BOSS_CHAT_ID          - Chairperson's Telegram chat ID (only chat allowed)
+#   BOSS_DISPATCH_TOKEN   - GitHub PAT with Actions:write on anshriwaazo/Riwaazo
+#                           (NOT named GITHUB_* : GitHub rejects secrets with that prefix)
+#   BOSS_REPO             - anshriwaazo/Riwaazo
+#   GEMINI_API_KEY        - Gemini with gemini-flash-lite-latest (primary LLM)
+#   GROQ_API_KEY          - Groq backup LLM
 
 [observability]
 enabled = false
