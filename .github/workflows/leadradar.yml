@@ -22,8 +22,9 @@ jobs:
         with:
           python-version: '3.10'
       - name: Install dependencies
-        run: pip install ddgs duckduckgo-search feedparser pydantic httpx requests PyYAML
+        run: pip install openai ddgs duckduckgo-search feedparser pydantic httpx requests PyYAML
       - name: Run Pipeline
         run: PYTHONPATH=. python main.py
+
 
 
