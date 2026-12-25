@@ -20,10 +20,12 @@ def send_digest(prospects):
             score = p.get("score", "N/A") if isinstance(p, dict) else getattr(p, "score", "N/A")
             message += f"- {title} (Score: {score})\n"
 
-    url = f"https://telegram.org{token}/sendMessage"
+    host = "api.telegram.org"
+    url = f"https://{host}/bot{token}/sendMessage"
     try:
         resp = requests.post(url, json={"chat_id": chat_id, "text": message}, timeout=15)
         resp.raise_for_status()
         log.info("Successfully sent digest to Telegram")
     except Exception as e:
         log.error(f"Failed to send Telegram digest: {e}")
+
