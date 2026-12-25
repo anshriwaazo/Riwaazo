@@ -1,71 +1,47 @@
-"""VP of Growth & AI Chief of Staff Qualifier for Lucknow Corporate Leads (Early-Stage Growth Mode)."""
-
-from __future__ import annotations
+import os
 import logging
-from pydantic import BaseModel, Field
-from leadradar.models import Item
-from core.llm import LLM
+import requests
 
 log = logging.getLogger("leadradar")
 
-class LeadBrief(BaseModel):
-    company_name: str = Field(description="Extracted private company or business name in Lucknow")
-    is_valid_lucknow_b2b: bool = Field(description="True for ANY private company, IT firm, startup, pharma, agency, or corporate office in Lucknow (even if discovered via a hiring post or news article). False ONLY for govt departments, public banks, schools/colleges, or rival event/wedding planners.")
-    score: int = Field(..., ge=1, le=10, description="Fit score 1-10 (give 5-10 to any real private business/company operating in Lucknow)")
-    trigger_summary: str = Field(description="Clear 1-sentence plain-English explanation of who this Lucknow company is and why they are a good prospect")
-    package_recommendation: str = Field(description="Best matching Riwaazo package (Pilot half-day, Team/Boardroom day, Offsite day, or Custom celebration)")
-    outreach_opener: str = Field(description="3-sentence warm, conversational DM/WhatsApp message for the Founder/HR referencing their Lucknow company and Riwaazo's single-contract GST event execution")
+def send_lead_to_sheets(lead_dict: dict):
+    webhook_url = os.environ.get("SHEET_WEBHOOK_URL", "").strip()
+    secret = os.environ.get("WEBHOOK_SECRET", "").strip()
+    if not webhook_url or not secret:
+        log.error("Missing SHEET_WEBHOOK_URL or WEBHOOK_SECRET")
+        return
 
-class Qualifier:
-    def __init__(self, config: dict):
-        self.config = config
-        self.llm = LLM()
+    payload = {"secret": secret, "lead": lead_dict}
+    try:
+        resp = requests.post(webhook_url, json=payload, timeout=15)
+        resp.raise_for_status()
+        log.info(f"Logged {lead_dict.get('company')} to Sheets")
+    except Exception as e:
+        log.error(f"Failed to send lead to Sheets: {e}")
 
-    def is_noise(self, text: str, title: str, url: str) -> bool:
-        """Blocks only government offices, banks, schools/colleges, and competing event planners."""
-        noise_keywords = [
-            "government", "govt", "ministry", "tender", "sarkari",
-            "event planner", "event management", "wedding planner", "banquet hall",
-            "university", "college", "school", "public sector bank", "state bank"
-        ]
-        combined = f"{text} {title} {url}".lower()
-        return any(keyword in combined for keyword in noise_keywords)
+def fetch_approved_leads() -> list[dict]:
+    webhook_url = os.environ.get("SHEET_WEBHOOK_URL", "").strip()
+    secret = os.environ.get("WEBHOOK_SECRET", "").strip()
+    if not webhook_url or not secret:
+        return []
 
-    def evaluate_item(self, item: Item) -> LeadBrief | None:
-        if self.is_noise(item.text, item.title, item.url):
-            return None
+    try:
+        resp = requests.get(webhook_url, params={"secret": secret}, timeout=15)
+        resp.raise_for_status()
+        data = resp.json()
+        return data.get("approved", [])
+    except Exception as e:
+        log.warning(f"Could not fetch approved leads from Sheets: {e}")
+        return []
 
-        system_prompt = (
-            "You are the VP of Growth & AI Chief of Staff for Riwaazo Celebrations Private Limited in Lucknow, India.\n"
-            "We organize corporate events in Lucknow (Gomti Nagar, Vibhuti Khand, Hazratganj, Shaheed Path, Indira Nagar) "
-            "starting from small 5k-10k INR team lunches/celebrations up to full offsites and annual days, with single-contract GST billing.\n\n"
-            "Your job:\n"
-            "1. Extract the real private company name from the search result (even if the post is about hiring, team growth, an office update, or local business news in Lucknow).\n"
-            "2. Set is_valid_lucknow_b2b = True for ANY real private company, startup, IT firm, pharma company, or corporate office in Lucknow. "
-            "Set False ONLY for government offices, banks, schools/colleges, or competing event planners.\n"
-            "3. Score 5-10 for any real Lucknow business so our sales team can connect with them.\n"
-            "4. Write a clear, plain-English 1-sentence 'trigger_summary' explaining who the company is and what they are doing in Lucknow.\n"
-            "5. Draft a natural, non-pushy 3-sentence DM/WhatsApp opener to their Founder/HR."
-        )
-        user_prompt = f"Title: {item.title}\nURL: {item.url}\nSnippet: {item.text}"
+def mark_row_sent(row_num: int):
+    webhook_url = os.environ.get("SHEET_WEBHOOK_URL", "").strip()
+    secret = os.environ.get("WEBHOOK_SECRET", "").strip()
+    if not webhook_url or not secret:
+        return
 
-        try:
-            brief = self.llm.parse(system=system_prompt, user=user_prompt, schema=LeadBrief)
-            if brief and brief.is_valid_lucknow_b2b and brief.company_name.lower() not in ("unknown", "", "none"):
-                return brief
-        except Exception as e:
-            log.warning(f"LLM evaluation skipped for {item.url}: {e}")
-        return None
-
-    def filter_and_score(self, items: list[Item]) -> list[tuple[Item, LeadBrief]]:
-        results = []
-        seen_companies = set()
-        for item in items[:25]:
-            brief = self.evaluate_item(item)
-            if brief:
-                comp_key = brief.company_name.lower().strip()
-                if comp_key not in seen_companies:
-                    seen_companies.add(comp_key)
-                    results.append((item, brief))
-        return sorted(results, key=lambda x: x[1].score, reverse=True)
+    try:
+        requests.post(webhook_url, json={"secret": secret, "action": "mark_sent", "row": row_num}, timeout=15)
+    except Exception as e:
+        log.warning(f"Failed to mark row {row_num} as SENT: {e}")
 
