@@ -4,6 +4,7 @@ from scouts import web, rss
 from research.qualifier import Qualifier
 from research.researcher import research_lead
 from delivery import sheets_client, telegram_client
+from core.memory import is_duplicate, mark_as_contacted
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("leadradar")
@@ -49,12 +50,18 @@ def run_pipeline():
     # Stage 3: Deep Contact Research & Stage 4: Plain-English Sheet + Telegram Brief
     final_leads = []
     for item, brief in scored_leads[:8]:
+        if is_duplicate(item.title, item.url):
+            log.info(f"Skipping duplicate: {item.title}")
+            continue
+
         res = research_lead(item, brief.company_name)
         final_leads.append({
             "item": item,
             "brief": brief,
             "research": res,
         })
+        
+        mark_as_contacted(item.title, item.url)
 
         lines = [
             f"COMPANY: {brief.company_name} (Score: {brief.score}/10)",
