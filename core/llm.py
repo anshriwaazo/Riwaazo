@@ -16,7 +16,15 @@ class LLM:
     groq_delay = 18.0  # >=18s between Groq calls to stay under 8,000 tokens/minute
 
     def __init__(self):
+        # Gemini first, Groq as backup (RexOIs brief).
         self.providers = []
+
+        gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if gemini_key:
+            client = openai.OpenAI(api_key=gemini_key, base_url=GEMINI_BASE)
+            model = self._pick_model(client, preferred=["gemini-flash-lite-latest"])
+            if model:
+                self.providers.append(("gemini", client, model))
 
         groq_key = os.environ.get("GROQ_API_KEY", "").strip()
         if groq_key:
@@ -26,15 +34,8 @@ class LLM:
                 self.providers.append(("groq", client, model))
                 self.groq_delay = 18.0
 
-        gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
-        if gemini_key:
-            client = openai.OpenAI(api_key=gemini_key, base_url=GEMINI_BASE)
-            model = self._pick_model(client, preferred=["gemini-flash-lite-latest"])
-            if model:
-                self.providers.append(("gemini", client, model))
-
         if not self.providers:
-            raise SystemExit("No working LLM providers found. Check GROQ_API_KEY / GEMINI_API_KEY.")
+            raise RuntimeError("No working LLM providers found. Check GEMINI_API_KEY / GROQ_API_KEY.")
 
     def _pick_model(self, client: openai.OpenAI, preferred: list[str]) -> str | None:
         """Selects a real text-generation chat model, strictly excluding audio/TTS/guard models."""

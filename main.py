@@ -1,4 +1,12 @@
+"""RexOIs daily Lucknow lead pipeline (Stage 1).
+
+Keeps the existing cron, scouts, qualifier, duplicate memory and Sheet append.
+Retires the old Scout and Researcher one-way reports; sends exactly one LEADS
+message per lead scoring >= 5, with sourced contacts and "not found" gaps.
+"""
+
 import logging
+import os
 import yaml
 from scouts import web, rss
 from research.qualifier import Qualifier
@@ -9,13 +17,18 @@ from core.memory import is_duplicate, mark_as_contacted
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("leadradar")
 
+
 def load_config():
     with open("config/config.yaml", "r") as f:
         return yaml.safe_load(f)
 
+
 def run_pipeline():
     config = load_config()
     qualifier = Qualifier(config)
+    dry_run = os.environ.get("LEADRADAR_DRY_RUN", "").strip() == "1"
+    if dry_run:
+        log.info("DRY RUN enabled: no Telegram messages, no Sheet writes, no memory writes")
 
     li = ".".join(["linkedin", "com"])
     class Context:
@@ -30,7 +43,7 @@ def run_pipeline():
 
     ctx = Context()
 
-    # Stage 1: Lucknow Signal Scout
+    # Stage 1: Lucknow signal collection (no Scout report sent)
     items = web.collect(config.get("search_limits", {}), ctx)
     items += rss.collect(config.get("search_limits", {}), ctx)
 
@@ -41,54 +54,68 @@ def run_pipeline():
             seen_urls.add(it.url)
             unique_items.append(it)
 
-    telegram_client.send_scout_report(len(unique_items), [i.title for i in unique_items])
+    log.info("Captured %d unique Lucknow signals", len(unique_items))
 
-    # Stage 2: VP of Growth & AI Qualifier
-    scored_leads = qualifier.filter_and_score(unique_items)
-    log.info(f"Qualified {len(scored_leads)} Lucknow B2B leads")
-
-    # Stage 3: Deep Contact Research & Stage 4: Plain-English Sheet + Telegram Brief
+    # Stage 2: qualification + Stage 3: sourced contact research
     final_leads = []
-    for item, brief in scored_leads[:8]:
+    for item, brief in qualifier.filter_and_score(unique_items)[:8]:
+        if brief.score < telegram_client.MIN_LEAD_SCORE:
+            log.info("Skipping lead below score %d: %s", telegram_client.MIN_LEAD_SCORE, brief.company_name)
+            continue
         if is_duplicate(item.title, item.url):
-            log.info(f"Skipping duplicate: {item.title}")
+            log.info("Skipping duplicate: %s", item.title)
             continue
 
-        res = research_lead(item, brief.company_name)
-        final_leads.append({
-            "item": item,
-            "brief": brief,
-            "research": res,
-        })
-        
-        mark_as_contacted(item.title, item.url)
+        res = research_lead(item, brief.company_name, score=brief.score)
+        final_leads.append({"item": item, "brief": brief, "research": res})
+
+        if not dry_run:
+            mark_as_contacted(item.title, item.url)
 
         payload = {
             "company_name": brief.company_name,
             "trigger_summary": brief.trigger_summary,
             "package": brief.package_recommendation,
-            "contact_name": res.get("contact_name", "N/A"),
-            "linkedin_url": res.get("linkedin_url", "N/A"),
-            "website": res.get("website", "N/A"),
-            "email": res.get("email", "N/A"),
-            "phone": res.get("phone", "N/A"),
-            "wa_link": f"https://wa.me/{res['phone'].replace(' ', '').replace('+', '')}" if res.get("phone") and res.get("phone") != "not found" else "N/A",
+            "contact_name": res.get("contact_name", "not found"),
+            "linkedin_url": res.get("linkedin_url", "not found"),
+            "website": res.get("website", "not found"),
+            "email": res.get("email_plain", "not found"),
+            "phone": res.get("phone_plain", "not found"),
+            "wa_link": (
+                f"https://wa.me/{res['phone_plain'].replace(' ', '').replace('+', '')}"
+                if res.get("phone_plain") and res.get("phone_plain") != "not found"
+                else "not found"
+            ),
             "subject": brief.email_subject,
             "body": brief.email_body,
             "dm_copy": brief.linkedin_dm,
             "status": "PENDING",
-            "source_url": item.url or "not found"
+            "source_url": item.url or "not found",
         }
-        sheets_client.send_to_sheets(payload)
-        
-    # 5. Telegram Digest
-    telegram_client.send_research_report(final_leads)
-    telegram_client.send_executive_brief(final_leads)
+        if dry_run:
+            log.info("[DRY RUN] would save lead: %s | score=%s | phone=%s | email=%s", payload["company_name"], brief.score, payload["phone"], payload["email"])
+        else:
+            sheets_client.send_lead_to_sheets(payload)
+
+    # Contact required for the main message. Leads without a real contact are kept out of Telegram.
+    sendable = [e for e in final_leads if e["research"].get("phones") or e["research"].get("emails") or isinstance(e["research"].get("phone"), dict) or isinstance(e["research"].get("email"), dict)]
+    missing_contact = [e for e in final_leads if e not in sendable]
+    for e in missing_contact:
+        log.info("Contact required - skipping main message (no phone/email): %s", e["brief"].company_name)
+
+    sendable.sort(
+        key=lambda e: bool(e["research"].get("phones") or isinstance(e["research"].get("phone"), dict)),
+        reverse=True,
+    )
+
+    # Stage 4: one LEADS message per qualified lead with contact (no Scout/Researcher reports)
+    for entry in sendable:
+        if dry_run:
+            log.info("[DRY RUN] would send Telegram lead: %s", entry["brief"].company_name)
+            print(telegram_client.format_lead_message(entry))
+        else:
+            telegram_client.send_lead_message(entry)
+
 
 if __name__ == "__main__":
     run_pipeline()
-
-
-
-
-

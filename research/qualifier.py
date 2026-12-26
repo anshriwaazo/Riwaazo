@@ -12,6 +12,7 @@ valid prospects and are never rejected by this module.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 from pydantic import BaseModel, Field
@@ -35,10 +36,14 @@ class LeadBrief(BaseModel):
         ...,
         ge=1,
         le=10,
-        description="Fit score 1-10 (give 5-10 to any real organisation operating in Lucknow with an event or growth signal)",
+        description="Fit score 1-10 (give 5-10 only to a real Lucknow organisation with a real, dated event/growth signal within 45 days)",
+    )
+    reason: str = Field(
+        default="",
+        description="One short sentence explaining the score: why this is a real Lucknow prospect now (or why not).",
     )
     trigger_summary: str = Field(
-        description="Clear 1-sentence plain-English explanation of who this Lucknow organisation is and why they are a good prospect now"
+        description="Clear 1-sentence plain-English explanation of who this Lucknow organisation is and the real dated signal (what happened, where in Lucknow)."
     )
     package_recommendation: str = Field(
         description="Best matching Riwaazo package (Pilot half-day, Team/Boardroom day, Offsite day, or Custom celebration)"
@@ -48,7 +53,7 @@ class LeadBrief(BaseModel):
         description="4-sentence plain-English personalized email from Ansh at Riwaazo Celebrations referencing their Lucknow presence and single-contract GST execution"
     )
     linkedin_dm: str = Field(description="3-sentence warm, conversational LinkedIn/WhatsApp DM referencing their Lucknow company")
-    outreach_opener: str = Field(description="Same 3-sentence conversational DM/WhatsApp opener")
+    outreach_opener: str = Field(description="3-sentence conversational DM/WhatsApp opener that cites the specific signal and mentions Riwaazo's single-contract GST execution in Lucknow")
 
 
 class Qualifier:
@@ -79,9 +84,23 @@ class Qualifier:
         combined = f"{text} {title} {url}".lower()
         return any(kw in combined for kw in self.excluded)
 
+    @staticmethod
+    def _date_from_url(url: str):
+        """Derive a real timestamp from a LinkedIn activity ID (no guessing)."""
+        m = re.search(r"activity-(\d+)", url or "")
+        if not m:
+            return None
+        try:
+            ts_ms = int(m.group(1)) >> 22
+            return datetime.fromtimestamp(ts_ms / 1000, tz=timezone.utc)
+        except Exception:
+            return None
+
     def is_stale(self, item: Item) -> bool:
         """True when the item is older than the configured window."""
         created = getattr(item, "created_at", None) or getattr(item, "published_at", None)
+        if not created:
+            created = self._date_from_url(getattr(item, "url", "") or "")
         if not created:
             return False
         if isinstance(created, str):
@@ -128,9 +147,11 @@ class Qualifier:
             "2. Set is_valid_lucknow_b2b = True for ANY real organisation operating in Lucknow: private company, startup, IT firm, pharma company, hotel, venue, bank, finance/NBFC firm, agency or corporate office. "
             "Employee count is irrelevant - small, mid-size and large organisations all qualify. "
             "Set False ONLY for government notices/departments and competing event or wedding planners.\n"
-            "3. Score 5-10 for any real Lucknow organisation so our sales team can connect with them.\n"
-            "4. Write a clear, plain-English 1-sentence 'trigger_summary' explaining who the organisation is and what they are doing in Lucknow.\n"
-            "5. Write 'email_subject', a warm 4-sentence 'email_body' signed by Ansh (Riwaazo Celebrations, Lucknow), and a 3-sentence 'linkedin_dm' (copy it to 'outreach_opener')."
+            "3. Use only a real, dated signal from within the last 45 days. If the signal is old/undated/vague, set is_valid_lucknow_b2b=False and score 1.\n"
+            "4. Score 5-10 only for a real Lucknow organisation with a real dated event/growth signal. Give a short reason for the score.\n"
+            "5. Write a clear, plain-English 1-sentence 'trigger_summary' naming the organisation and the real dated signal in Lucknow.\n"
+            "6. Write 'email_subject', a warm 4-sentence 'email_body' signed by Ansh (Riwaazo Celebrations, Lucknow), and a 3-sentence 'linkedin_dm'. "
+            "The 'outreach_opener' must cite the specific signal and mention Riwaazo's single-contract GST execution in Lucknow. Copy it to linkedin_dm if appropriate."
         )
         user_prompt = f"Title: {item.title}\nURL: {item.url}\nSnippet: {text}"
 

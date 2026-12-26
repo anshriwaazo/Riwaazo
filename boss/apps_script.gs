@@ -109,6 +109,44 @@ function appendLead_(data) {
   return { ok: true, action: "append", row: sh.getLastRow(), company_name: row[0] };
 }
 
+/**
+ * Update an existing lead IN PLACE by exact company name (column A).
+ * Never appends a duplicate row and never moves or deletes columns.
+ * Only known FIELD_ORDER keys supplied in `updates` are written.
+ */
+function findLeadRow_(companyName) {
+  const sh = getSheet_();
+  const last = sh.getLastRow();
+  if (last < 2) return -1;
+  const target = String(companyName == null ? "" : companyName).trim().toLowerCase();
+  if (!target) return -1;
+  const values = sh.getRange(2, 1, last - 1, 1).getValues();
+  for (let i = 0; i < values.length; i++) {
+    const cell = values[i][0] == null ? "" : String(values[i][0]).trim().toLowerCase();
+    if (cell === target) return i + 2;
+  }
+  return -1;
+}
+
+function updateLead_(companyName, updates) {
+  const sh = getSheet_();
+  const rowNum = findLeadRow_(companyName);
+  const name = String(companyName == null ? "" : companyName).trim();
+  if (rowNum === -1) {
+    return { ok: false, action: "update_lead", row: 0, company_name: name, error: "Company not found; no row added" };
+  }
+  const updatedFields = [];
+  Object.keys(updates || {}).forEach(function (key) {
+    const col = FIELD_ORDER.indexOf(key);
+    if (col === -1) return;
+    let value = updates[key] == null ? "" : String(updates[key]);
+    if (key === "source_url") value = value.trim() || "not found";
+    sh.getRange(rowNum, col + 1).setValue(value);
+    updatedFields.push(key);
+  });
+  return { ok: true, action: "update_lead", row: rowNum, company_name: name, updated_fields: updatedFields };
+}
+
 /** Read-only: most recent leads of ANY status, newest first (append order). */
 function listLeads_(limit) {
   const sh = getSheet_();
@@ -171,6 +209,10 @@ function doPost(e) {
     const action = params.action || "append";
     if (action === "append") {
       return jsonOutput_(appendLead_(params.data || {}));
+    }
+    if (action === "update_lead") {
+      const data = params.data || {};
+      return jsonOutput_(updateLead_(data.company_name || params.company_name, data.updates || data));
     }
     if (action === "list_leads") {
       return jsonOutput_(listLeads_(params.limit));

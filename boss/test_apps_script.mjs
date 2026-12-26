@@ -98,3 +98,47 @@ test("list_leads with wrong secret is unauthorized", () => {
   assert.equal(res.json().ok, false);
   assert.equal(res.json().error, "Unauthorized");
 });
+
+test("update_lead edits the matching row in place without adding duplicates", () => {
+  const { sandbox, grid } = makeEnv([OLD_HEADERS, OLD_ROW_1, OLD_ROW_2]);
+  const res = sandbox.doPost({
+    postData: {
+      contents: JSON.stringify({
+        secret: "test-sheet-secret",
+        action: "update_lead",
+        data: {
+          company_name: "Old Co 1",
+          updates: {
+            email: "info@oldco1.in",
+            phone: "+91 522 671 1000",
+            source_url: "https://oldco1.in/contact-us",
+          },
+        },
+      }),
+    },
+  });
+  const body = res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.row, 2);
+  assert.equal(grid.length, 3); // no appended row
+  assert.equal(grid[1][6], "info@oldco1.in");
+  assert.equal(grid[1][7], "+91 522 671 1000");
+  assert.equal(grid[1][13], "https://oldco1.in/contact-us");
+  assert.deepEqual(grid[1].slice(0, 6), OLD_ROW_1.slice(0, 6)); // other columns untouched
+  assert.deepEqual(grid[2], OLD_ROW_2); // other row untouched
+});
+
+test("update_lead refuses unknown company and does not append", () => {
+  const { sandbox, grid } = makeEnv([OLD_HEADERS, OLD_ROW_1]);
+  const res = sandbox.doPost({
+    postData: {
+      contents: JSON.stringify({
+        secret: "test-sheet-secret",
+        action: "update_lead",
+        data: { company_name: "Unknown Co", updates: { email: "x@y.in" } },
+      }),
+    },
+  });
+  assert.equal(res.json().ok, false);
+  assert.equal(grid.length, 2);
+});

@@ -26,6 +26,31 @@ def send_lead_to_sheets(lead_dict: dict):
     except Exception as e:
         log.error(f"Failed to send to Sheets: {e}")
 
+def update_lead_in_place(company_name: str, updates: dict) -> dict:
+    """Update an existing Sheet row in place by exact company name (no duplicates).
+
+    Caller must have Chairperson approval before calling this on live records.
+    """
+    webhook_url = os.environ.get("SHEET_WEBHOOK_URL", "").strip()
+    secret = os.environ.get("SHEET_SECRET", "").strip() or os.environ.get("WEBHOOK_SECRET", "").strip()
+    if not webhook_url or not secret:
+        log.error("Missing SHEET_WEBHOOK_URL or SHEET_SECRET for update_lead")
+        return {"ok": False, "error": "Missing Sheet credentials"}
+
+    payload = {
+        "secret": secret,
+        "action": "update_lead",
+        "data": {"company_name": company_name, "updates": updates},
+    }
+    try:
+        resp = requests.post(webhook_url, json=payload, timeout=15)
+        resp.raise_for_status()
+        return resp.json() if resp.ok else {"ok": False, "error": resp.text}
+    except Exception as e:
+        log.error("Failed to update lead in place: %s", e)
+        return {"ok": False, "error": str(e)}
+
+
 def fetch_leads(limit: int = 20) -> list[dict]:
     """Read-only: most recent leads of ANY status (newest first), with source_url."""
     webhook_url = os.environ.get("SHEET_WEBHOOK_URL", "").strip()
