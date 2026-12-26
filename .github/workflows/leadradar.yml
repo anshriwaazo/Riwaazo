@@ -25,6 +25,13 @@ jobs:
       GMAIL_PASSWORD: ${{ secrets.GMAIL_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
+      - name: Restore contact retry queue
+        uses: actions/cache/restore@v4
+        with:
+          path: data/contact_retry_queue.json
+          key: leadradar-contact-queue-${{ github.run_id }}
+          restore-keys: |
+            leadradar-contact-queue-
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
@@ -33,6 +40,12 @@ jobs:
         run: pip install openai ddgs duckduckgo-search feedparser pydantic httpx requests PyYAML
       - name: Run Pipeline
         run: PYTHONPATH=. python main.py
+      - name: Save contact retry queue
+        uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: data/contact_retry_queue.json
+          key: leadradar-contact-queue-${{ github.run_id }}
       - name: Save Duplicate Memory
         run: |
           git config --global user.name "github-actions[bot]"
