@@ -7,7 +7,7 @@ full pitch bodies, or any confidential client/payment details.
 
 from __future__ import annotations
 
-ALLOWED_FIELDS = ("company_name", "trigger_summary", "package", "status")
+ALLOWED_FIELDS = ("company_name", "trigger_summary", "package", "status", "contact_status")
 MAX_FIELD_CHARS = 300
 
 
@@ -17,6 +17,11 @@ def minimal_lead(lead: dict) -> dict:
     for key in ALLOWED_FIELDS:
         value = lead.get(key, "")
         safe[key] = str(value if value is not None else "")[:MAX_FIELD_CHARS].strip()
+    # Derive contact status without exposing actual contact values.
+    if not safe.get("contact_status"):
+        has_phone = bool(str(lead.get("phone", "") or "").strip()) and str(lead.get("phone", "")).strip().lower() != "not found"
+        has_email = bool(str(lead.get("email", "") or "").strip()) and str(lead.get("email", "")).strip().lower() != "not found"
+        safe["contact_status"] = "phone+email" if has_phone and has_email else ("phone" if has_phone else ("email" if has_email else "missing"))
     source = lead.get("url") or lead.get("source_url") or lead.get("source") or ""
     safe["source_url"] = str(source)[:300].strip()
     return safe

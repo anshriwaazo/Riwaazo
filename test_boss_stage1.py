@@ -85,6 +85,7 @@ class BossStage1Tests(unittest.TestCase):
     def test_minimal_data_strips_confidential_fields(self):
         safe = minimal_lead(SAMPLE_LEADS[0])
         self.assertEqual(set(safe), set(ALLOWED_FIELDS) | {"source_url"})
+        self.assertIn(safe["contact_status"], ("phone+email", "phone", "email", "missing"))
         serialized = str(safe)
         for secret_text in ("private@client.example", "9876543210", "CONFIDENTIAL", "500000"):
             self.assertNotIn(secret_text, serialized)
@@ -173,6 +174,48 @@ class BossStage1Tests(unittest.TestCase):
             post.assert_not_called()
             self.assertTrue(send_telegram("hello", chat_id="111"))
             self.assertEqual(post.call_args.kwargs["json"]["chat_id"], "111")
+
+
+
+    def test_research_company_updates_existing_row_in_place(self):
+        from boss.run_stage1 import research_company_job
+        sent = []
+        updated = []
+        fake_research = lambda row: {
+            "decision_maker": "Anita (HR) - https://linkedin.com/in/anita",
+            "phone": "+91 9876543210 (Lucknow, official, https://x.test/contact)",
+            "email": "hr@tajhotels.com (Lucknow, official, https://x.test/contact)",
+            "phones": [{"value": "+91 9876543210", "label": "Lucknow", "origin": "official", "source_page": "https://x.test/contact"}],
+            "emails": [{"value": "hr@tajhotels.com", "label": "Lucknow", "origin": "official", "source_page": "https://x.test/contact"}],
+            "source": "https://x.test/contact",
+        }
+        outcome = research_company_job(
+            company="Taj Hotel Lucknow",
+            fetcher=lambda: SAMPLE_LEADS,
+            researcher_fn=fake_research,
+            updater=lambda payload: updated.append(payload) or True,
+            sender=sent.append,
+        )
+        self.assertTrue(outcome["updated"])
+        self.assertEqual(len(updated), 1)
+        self.assertEqual(updated[0]["company_name"], "Taj Hotel Lucknow")
+        self.assertEqual(updated[0]["status"], "PENDING")  # preserved, no duplicate row
+        self.assertIn("existing Sheet row in place", sent[0])
+        self.assertIn("No messages were sent to prospects", sent[0])
+
+    def test_research_company_not_found_is_honest(self):
+        from boss.run_stage1 import research_company_job
+        sent = []
+        outcome = research_company_job(
+            company="Missing Co",
+            fetcher=lambda: SAMPLE_LEADS,
+            researcher_fn=lambda row: (_ for _ in ()).throw(AssertionError("should not run")),
+            updater=lambda payload: (_ for _ in ()).throw(AssertionError("should not update")),
+            sender=sent.append,
+        )
+        self.assertFalse(outcome["updated"])
+        self.assertIn("Could not find", sent[0])
+        self.assertIn("Nothing was changed", sent[0])
 
 
 if __name__ == "__main__":

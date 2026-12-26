@@ -4,12 +4,21 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: "Boss job to run"
+        description: "Boss/Leads job to run"
         required: true
         default: "show_leads"
         type: choice
         options:
           - "show_leads"
+          - "research_company"
+      company:
+        description: "Company name (required for research_company)"
+        required: false
+        default: ""
+      bot:
+        description: "Which bot requested the job (boss|leads)"
+        required: false
+        default: "boss"
 
 # Queue concurrent Boss requests instead of cancelling or dropping them.
 concurrency:
@@ -22,10 +31,12 @@ permissions:
 jobs:
   boss:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       BOSS_BOT_TOKEN: ${{ secrets.BOSS_BOT_TOKEN }}
+      LEADS_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       BOSS_CHAT_ID: ${{ secrets.BOSS_CHAT_ID }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
       SHEET_SECRET: ${{ secrets.SHEET_SECRET }}
       WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
@@ -38,8 +49,10 @@ jobs:
         with:
           python-version: '3.10'
       - name: Install dependencies
-        run: pip install openai requests pydantic PyYAML
+        run: pip install openai requests pydantic PyYAML ddgs duckduckgo-search httpx
       - name: Run Stage 1 tests
         run: PYTHONPATH=. python test_boss_stage1.py
       - name: Run Boss job
-        run: PYTHONPATH=. python boss/run_stage1.py "${{ inputs.job }}"
+        env:
+          BOSS_JOB_BOT: ${{ inputs.bot }}
+        run: PYTHONPATH=. python boss/run_stage1.py "${{ inputs.job }}" "${{ inputs.company }}"

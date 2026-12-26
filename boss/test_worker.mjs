@@ -163,3 +163,101 @@ test("non-POST returns 405", async () => {
   const res = await worker.fetch(new Request("https://boss.example/webhook"), ENV, { send: async () => true });
   assert.equal(res.status, 405);
 });
+
+test("leads bot show leads dispatches and includes contact status in report flow", async () => {
+  const sent = [];
+  let dispatched = null;
+  const out = await handleUpdate(update("show leads"), { ...ENV, LEADS_BOT_TOKEN: "leads-token", LEADS_WEBHOOK_SECRET: "leads-secret" }, {
+    bot: "leads",
+    dispatch: async (p) => { dispatched = p; return true; },
+    send: (t) => { sent.push(t); return Promise.resolve(true); },
+  });
+  assert.equal(out.bot, "leads");
+  assert.equal(out.dispatched, true);
+  assert.equal(dispatched.job, "show_leads");
+  assert.match(sent[0], /Queued/);
+});
+
+test("leads bot re-research asks for explicit YES confirmation before dispatch", async () => {
+  const sent = [];
+  let dispatches = 0;
+  const out = await handleUpdate(update("re-research Kogta Financial"), { ...ENV, LEADS_BOT_TOKEN: "leads-token" }, {
+    bot: "leads",
+    dispatch: async () => { dispatches++; return true; },
+    send: (t) => { sent.push(t); return Promise.resolve(true); },
+  });
+  assert.equal(out.dispatched, false);
+  assert.equal(dispatches, 0);
+  assert.match(sent[0], /YES RESEARCH Kogta Financial/);
+  assert.match(sent[0], /nothing was changed/i);
+});
+
+test("leads bot YES RESEARCH dispatches in-place research job", async () => {
+  const sent = [];
+  let dispatched = null;
+  const out = await handleUpdate(update("YES RESEARCH Kogta Financial"), { ...ENV, LEADS_BOT_TOKEN: "leads-token" }, {
+    bot: "leads",
+    dispatch: async (p) => { dispatched = p; return true; },
+    send: (t) => { sent.push(t); return Promise.resolve(true); },
+  });
+  assert.equal(out.dispatched, true);
+  assert.deepEqual(dispatched, { job: "research_company", company: "Kogta Financial", bot: "leads" });
+  assert.match(sent[0], /existing Sheet row in place/);
+});
+
+test("leads bot drafts outreach without sending to prospects", async () => {
+  const sent = [];
+  let dispatches = 0;
+  const out = await handleUpdate(update("draft outreach for Kogta Financial about Lucknow office event"), { ...ENV, LEADS_BOT_TOKEN: "leads-token" }, {
+    bot: "leads",
+    dispatch: async () => { dispatches++; return true; },
+    send: (t) => { sent.push(t); return Promise.resolve(true); },
+    generateDraft: async () => ({ draft: "Hi [Name], congrats on Kogta's Lucknow growth. Riwaazo can handle your team event with single-contract GST execution in Lucknow. Shall we connect?", source: "test" }),
+  });
+  assert.equal(out.dispatched, false);
+  assert.equal(dispatches, 0);
+  assert.match(sent[0], /Draft \(not sent to anyone\)/);
+  assert.match(sent[0], /single-contract GST execution/);
+});
+
+test("boss bot accepts business task and reports plan honestly", async () => {
+  const sent = [];
+  let dispatches = 0;
+  const out = await handleUpdate(update("plan next week's Lucknow corporate marketing"), ENV, {
+    bot: "boss",
+    dispatch: async () => { dispatches++; return true; },
+    send: (t) => { sent.push(t); return Promise.resolve(true); },
+    planTask: async () => ({
+      summary: "Plan a Lucknow-only corporate marketing week.",
+      steps: ["Review recent leads", "Draft outreach batch"],
+      can_do_now: ["show leads", "draft outreach"],
+      needs_approval: ["sending messages", "publishing posts"],
+      missing: ["target count"],
+    }),
+  });
+  assert.equal(out.dispatched, false);
+  assert.equal(dispatches, 0);
+  assert.match(sent[0], /task received/);
+  assert.match(sent[0], /Needs your approval/);
+  assert.match(sent[0], /What was NOT done/);
+});
+
+test("social bot is safe placeholder", async () => {
+  const sent = [];
+  const out = await handleUpdate(update("post on instagram"), { ...ENV, SOCIAL_BOT_TOKEN: "social-token" }, {
+    bot: "social",
+    send: (t) => { sent.push(t); return Promise.resolve(true); },
+  });
+  assert.equal(out.dispatched, false);
+  assert.match(sent[0], /Stage 3 not enabled/);
+});
+
+test("leads bot ignores non-chairperson chat", async () => {
+  const sent = [];
+  const out = await handleUpdate(update("show leads", "999"), { ...ENV, LEADS_BOT_TOKEN: "leads-token" }, {
+    bot: "leads",
+    send: (t) => { sent.push(t); return Promise.resolve(true); },
+  });
+  assert.equal(out.ignored, true);
+  assert.equal(sent.length, 0);
+});
